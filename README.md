@@ -26,7 +26,7 @@ Creates a new DynamicData container object.  Since DynamicData was first written
 ### Toggle Container Class
 ![ToggleContainerClass icon](freecad/Dynamic_Data/Resources/icons/ToggleContainerClass.svg)
 
-This tool will either install the new (as of v2.79) Container and ContainerVP classes to the dd object or remove it from the object.  The default is to install these classes to new dd objects, but you can change this behavior in settings if you don't want them installed. Advantages: App::PropertyQuantity properties can be made to accept any type of unit, even custom units not currently available in FreeCAD; these custom units will be made persistent when saving and reloading a file; and you get a nicer-looking icon in the tree instead of the washed out gray default icon all App::FeaturePython objects get.  Disadvantages: If you share a file with other users that contains a dd
+This tool will either install the new (as of v2.79) Container and ContainerVP classes to the dd object or remove them from the object.  The default is to install these classes to new dd objects, but you can change this behavior in settings if you don't want them installed. Advantages: App::PropertyQuantity properties can be made to accept any type of unit, even custom units not currently available in FreeCAD; these custom units will be made persistent when saving and reloading a file; and you get a nicer-looking icon in the tree instead of the washed out gray default icon all App::FeaturePython objects get.  Disadvantages: If you share a file with other users that contains a dd
 object they will error messages about missing classes or modules; if the dd object contains a property of type App::PropertyQuantity that you have given custom unit types, they will only see the default unitless float type, and if your model requires the particular unit type, then it might not function properly on their machines.  As an example, suppose your Quantity property has a special unit to allow it to track the rotation speed of an axle in degrees per second (deg / s), so you set it to 10 deg/s.  If another user without the workbench
 installed opens that file he will just see the familiar quantity property with 10.0 as the value and no units associated with it.  This might also break the model in some cases.  If you are going to share a file with other users then you should probably toggle the classes off before sharing.  If the model is using custom units in one of these App::PropertyQuantity properties, then leave the classes toggled on and advise them to install DynamicData workbench.
 
@@ -213,56 +213,58 @@ Note: FreeCAD normalizes all of these dimensions and displays them in that unit,
 
 In the other mode in the dialog you can edit the dimensions directly.  FreeCAD recognizes these Physical types below with these particular signatures:
 FreeCAD recognized physical types
-Physical Type	Unit Signature (L, M, T, I, Θ, N, J, A)	Value (1.0)
-Acceleration	(1, 0, -2, 0, 0, 0, 0, 0)	1.0 mm/s²
-AmountOfSubstance	(0, 0, 0, 0, 0, 1, 0, 0)	1.0 mol
-Angle	(0, 0, 0, 0, 0, 0, 0, 1)	1.0 deg
-Area	(2, 0, 0, 0, 0, 0, 0, 0)	1.0 mm²
-Concentration	(-3, 0, 0, 0, 0, 1, 0, 0)	1.0 mol/mm³
-CurrentDensity	(-2, 0, 0, 1, 0, 0, 0, 0)	1.0 A/mm²
-Density	(-3, 1, 0, 0, 0, 0, 0, 0)	1.0 kg/mm³
-DissipationRate	(2, 0, -3, 0, 0, 0, 0, 0)	1.0 mm²/s³
-DynamicViscosity	(-1, 1, -1, 0, 0, 0, 0, 0)	1.0 kg/(mm*s)
-ElectricCharge	(0, 0, 1, 1, 0, 0, 0, 0)	1.0 s*A
-ElectricCurrent	(0, 0, 0, 1, 0, 0, 0, 0)	1.0 A
-ElectricPotential	(2, 1, -3, -1, 0, 0, 0, 0)	1.0 mm²*kg/(s³*A)
-ElectricalConductance	(-2, -1, 3, 2, 0, 0, 0, 0)	1.0 s³*A²/(mm²*kg)
-ElectricalConductivity	(-3, -1, 3, 2, 0, 0, 0, 0)	1.0 s³*A²/(mm³*kg)
-ElectricalInductance	(2, 1, -2, -2, 0, 0, 0, 0)	1.0 mm²*kg/(s²*A²)
-ElectricalResistance	(2, 1, -3, -2, 0, 0, 0, 0)	1.0 mm²*kg/(s³*A²)
-ElectromagneticPotential	(1, 1, -2, -1, 0, 0, 0, 0)	1.0 mm*kg/(s²*A)
-Force	(1, 1, -2, 0, 0, 0, 0, 0)	1.0 mm*kg/s²
-Frequency	(0, 0, -1, 0, 0, 0, 0, 0)	1.0 1/s
-HeatFlux	(0, 1, -3, 0, 0, 0, 0, 0)	1.0 kg/s³
-InverseArea	(-2, 0, 0, 0, 0, 0, 0, 0)	1.0 1/mm²
-InverseLength	(-1, 0, 0, 0, 0, 0, 0, 0)	1.0 1/mm
-InverseVolume	(-3, 0, 0, 0, 0, 0, 0, 0)	1.0 1/mm³
-KinematicViscosity	(2, 0, -1, 0, 0, 0, 0, 0)	1.0 mm²/s
-Length	(1, 0, 0, 0, 0, 0, 0, 0)	1.0 mm
-LuminousIntensity	(0, 0, 0, 0, 0, 0, 1, 0)	1.0 cd
-MagneticFieldStrength	(-1, 0, 0, 1, 0, 0, 0, 0)	1.0 A/mm
-MagneticFlux	(2, 1, -2, -1, 0, 0, 0, 0)	1.0 mm²*kg/(s²*A)
-MagneticFluxDensity	(0, 1, -2, -1, 0, 0, 0, 0)	1.0 kg/(s²*A)
-Mass	(0, 1, 0, 0, 0, 0, 0, 0)	1.0 kg
-MassMomentOfInertia	(2, 1, 0, 0, 0, 0, 0, 0)	1.0 mm²*kg
-Moment	(2, 1, -2, 0, 0, 0, 0, 0)	1.0 mm²*kg/s²
-Power	(2, 1, -3, 0, 0, 0, 0, 0)	1.0 mm²*kg/s³
-Pressure	(-1, 1, -2, 0, 0, 0, 0, 0)	1.0 kg/(mm*s²)
-SpecificEnergy	(2, 0, -2, 0, 0, 0, 0, 0)	1.0 mm²/s²
-SpecificHeat	(2, 0, -2, 0, -1, 0, 0, 0)	1.0 mm²/(s²*K)
-Stiffness	(0, 1, -2, 0, 0, 0, 0, 0)	1.0 kg/s²
-StiffnessDensity	(-2, 1, -2, 0, 0, 0, 0, 0)	1.0 kg/(mm²*s²)
-SurfaceChargeDensity	(-2, 0, 1, 1, 0, 0, 0, 0)	1.0 s*A/mm²
-Temperature	(0, 0, 0, 0, 1, 0, 0, 0)	1.0 K
-ThermalConductivity	(1, 1, -3, 0, -1, 0, 0, 0)	1.0 mm*kg/(s³*K)
-ThermalExpansionCoefficient	(0, 0, 0, 0, -1, 0, 0, 0)	1.0 1/K
-ThermalTransferCoefficient	(0, 1, -3, 0, -1, 0, 0, 0)	1.0 kg/(s³*K)
-TimeSpan	(0, 0, 1, 0, 0, 0, 0, 0)	1.0 s
-Velocity	(1, 0, -1, 0, 0, 0, 0, 0)	1.0 mm/s
-Volume	(3, 0, 0, 0, 0, 0, 0, 0)	1.0 mm³
-VolumeChargeDensity	(-3, 0, 1, 1, 0, 0, 0, 0)	1.0 s*A/mm³
-VolumeFlowRate	(3, 0, -1, 0, 0, 0, 0, 0)	1.0 mm³/s
-I compiled that list by checking all 8 dimensions with values ranging from -3 to +3, so if there are any outside that range, they didn't make the list above.  You could use any of the above to create a custom unit type or even use any of the millions of other combinations to come up with your own.  Many of the above have custom types, for example
+<pre>
+Physical Type               Unit Signature             Value 
+                            (L, M, T, I, Θ, N, J, A)   1.0
+Acceleration                (1, 0, -2, 0, 0, 0, 0, 0)  1.000000 mm/s^2
+AmountOfSubstance           (0, 0, 0, 0, 0, 1, 0, 0)   1.000000 mol
+Angle                       (0, 0, 0, 0, 0, 0, 0, 1)   1.000000°
+Area                        (2, 0, 0, 0, 0, 0, 0, 0)   1.000000 mm^2
+Concentration               (-3, 0, 0, 0, 0, 1, 0, 0)  1000000.000000 mol/l
+CurrentDensity              (-2, 0, 0, 1, 0, 0, 0, 0)  1.000000 A/mm^2
+Density                     (-3, 1, 0, 0, 0, 0, 0, 0)  1.000000 kg/mm^3
+DissipationRate             (2, 0, -3, 0, 0, 0, 0, 0)  0.000001 W/kg
+DynamicViscosity            (-1, 1, -1, 0, 0, 0, 0, 0) 1000.000000 Pa*s
+ElectricCharge              (0, 0, 1, 1, 0, 0, 0, 0)   1.000000 C
+ElectricCurrent             (0, 0, 0, 1, 0, 0, 0, 0)   1.000000 A
+ElectricPotential           (2, 1, -3, -1, 0, 0, 0, 0) 0.001000 mV
+ElectricalConductance       (-2, -1, 3, 2, 0, 0, 0, 0) 1000000.000000 S
+ElectricalConductivity      (-3, -1, 3, 2, 0, 0, 0, 0) 1000.000000 MS/m
+ElectricalInductance        (2, 1, -2, -2, 0, 0, 0, 0) 1.000000 µH
+ElectricalResistance        (2, 1, -3, -2, 0, 0, 0, 0) 0.000001 Ohm
+ElectromagneticPotential    (1, 1, -2, -1, 0, 0, 0, 0) 0.001000 Wb/m
+Force                       (1, 1, -2, 0, 0, 0, 0, 0)  1.000000 mN
+Frequency                   (0, 0, -1, 0, 0, 0, 0, 0)  1.000000 Hz
+HeatFlux                    (0, 1, -3, 0, 0, 0, 0, 0)  1.000000 W/m^2
+InverseArea                 (-2, 0, 0, 0, 0, 0, 0, 0)  100.000000 1/cm^2
+InverseLength               (-1, 0, 0, 0, 0, 0, 0, 0)  1.000000 1/mm
+InverseVolume               (-3, 0, 0, 0, 0, 0, 0, 0)  1.000000 1/mm^3
+KinematicViscosity          (2, 0, -1, 0, 0, 0, 0, 0)  1.000000 mm^2/s
+Length                      (1, 0, 0, 0, 0, 0, 0, 0)   1.000000 mm
+LuminousIntensity           (0, 0, 0, 0, 0, 0, 1, 0)   1.000000 cd
+MagneticFieldStrength       (-1, 0, 0, 1, 0, 0, 0, 0)  1000.000000 A/m
+MagneticFlux                (2, 1, -2, -1, 0, 0, 0, 0) 0.000001 Wb
+MagneticFluxDensity         (0, 1, -2, -1, 0, 0, 0, 0) 1.000000 T
+Mass                        (0, 1, 0, 0, 0, 0, 0, 0)   1.000000 kg
+MassMomentOfInertia         (2, 1, 0, 0, 0, 0, 0, 0)   1.000000 kg*mm^2
+Moment                      (2, 1, -2, 0, 0, 0, 0, 0)  0.000001 Nm
+Power                       (2, 1, -3, 0, 0, 0, 0, 0)  1.000000 µW
+Pressure                    (-1, 1, -2, 0, 0, 0, 0, 0) 1000.000000 Pa
+SpecificEnergy              (2, 0, -2, 0, 0, 0, 0, 0)  0.000001 m^2/s^2
+SpecificHeat                (2, 0, -2, 0, -1, 0, 0, 0) 0.000001 J/kg/K
+Stiffness                   (0, 1, -2, 0, 0, 0, 0, 0)  1.000000 N/m
+StiffnessDensity            (-2, 1, -2, 0, 0, 0, 0, 0) 1.000000 MPa/m
+SurfaceChargeDensity        (-2, 0, 1, 1, 0, 0, 0, 0)  1.000000 C/mm^2
+Temperature                 (0, 0, 0, 0, 1, 0, 0, 0)   1.000000 K
+ThermalConductivity         (1, 1, -3, 0, -1, 0, 0, 0) 0.001000 W/m/K
+ThermalExpansionCoefficient (0, 0, 0, 0, -1, 0, 0, 0)  1.000000 mm/mm/K
+ThermalTransferCoefficient  (0, 1, -3, 0, -1, 0, 0, 0) 1.000000 W/m^2/K
+TimeSpan                    (0, 0, 1, 0, 0, 0, 0, 0)   1.000000 s
+Velocity                    (1, 0, -1, 0, 0, 0, 0, 0)  1.000000 mm/s
+Volume                      (3, 0, 0, 0, 0, 0, 0, 0)   1.000000 mm^3
+VolumeChargeDensity         (-3, 0, 1, 1, 0, 0, 0, 0)  1.000000 C/mm^3
+VolumeFlowRate              (3, 0, -1, 0, 0, 0, 0, 0)  1.000000 mm^3/s</pre>
+I compiled that list by checking all 8 dimensions with values ranging from -3 to +3, so if there are any outside that range, they didn't make the list above.  You could use any of the above to create a custom unit type or even use any of the millions of other combinations to come up with your own.  Many, if not all, of the above have custom property types, and I advise to use the custom times when possible, but you might need a different unit type not listed here, and that's very doable with the App::PropertyQuantity property types.
 
 ### Move to new group
 
