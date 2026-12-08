@@ -49,6 +49,25 @@
     </widget>
    </item>
    <item>
+    <widget class="Gui::PrefCheckBox" name="ContainerClass">
+     <property name="toolTip">
+      <string>If enabled, dd objects will get a Container class proxy, enabling additional features, but also making objects less compatible with users who do not have DynamicData installed.  The class is needed for managing Quantity properties with custom units.  As of FreeCAD version 27.1.0dev (and earlier) such Quantity properties with custom units will revert to standard unitless floats upon reloading documents.  The Container class handles the persistence automatically by managing a companion String property to hold the serialized data.</string>
+     </property>
+     <property name="text">
+      <string>Install Container class in new objects</string>
+     </property>
+     <property name="checked">
+      <bool>false</bool>
+     </property>
+     <property name="prefEntry" stdset="0">
+      <cstring>ContainerClass</cstring>
+     </property>
+     <property name="prefPath" stdset="0">
+      <cstring>Mod/DynamicData</cstring>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="Gui::PrefCheckBox" name="CondensedToolbar">
      <property name="toolTip">
       <string>If enabled, DynamicData toolbar will be a condensed version with all commands grouped under one icon (changes applied after restarting FreeCAD)</string>

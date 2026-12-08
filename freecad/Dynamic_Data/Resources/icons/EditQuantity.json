@@ -1,0 +1,100 @@
+{
+    "1": {
+        "layer": 1,
+        "seed_x": 22,
+        "seed_y": 14,
+        "zoomFactor": 4,
+        "textEdit": "polyline()",
+        "fontBox": "HERSHEY_COMPLEX",
+        "lineTypeBox": "cv2.LINE_4",
+        "color": [
+            172,
+            172,
+            172,
+            0
+        ],
+        "borderColor": [
+            172,
+            172,
+            172,
+            0
+        ],
+        "scaleSpinBox": 1.0,
+        "angleAdjust": 0,
+        "thickness": -1,
+        "borderThickness": 0,
+        "xAdjust": 0,
+        "yAdjust": 0,
+        "basePixmapMethod": [
+            "file",
+            "C:/Users/mwgan/AppData/Roaming/FreeCAD/Mod/DynamicData/freecad/Dynamic_Data/Resources/icons/RetypeProperty.svg"
+        ],
+        "pointsBox": [
+            [
+                21,
+                14
+            ],
+            [
+                42,
+                14
+            ],
+            [
+                42,
+                50
+            ],
+            [
+                21,
+                50
+            ],
+            [
+                21,
+                14
+            ]
+        ],
+        "pointsColor": [
+            128,
+            128,
+            128
+        ],
+        "pointsBoxBackupPoints": [],
+        "whiteToTransparent": true,
+        "blackToTransparent": true
+    },
+    "2": {
+        "layer": 2,
+        "seed_x": 0,
+        "seed_y": 0,
+        "zoomFactor": 4,
+        "textEdit": "",
+        "fontBox": "HERSHEY_COMPLEX",
+        "lineTypeBox": "cv2.LINE_4",
+        "color": [
+            255,
+            0,
+            0,
+            0
+        ],
+        "borderColor": [
+            139,
+            0,
+            0,
+            0
+        ],
+        "scaleSpinBox": 1.0,
+        "angleAdjust": 0,
+        "thickness": 2,
+        "borderThickness": 2,
+        "xAdjust": 0,
+        "yAdjust": 0,
+        "basePixmapMethod": null,
+        "pointsBox": [],
+        "pointsColor": [
+            128,
+            128,
+            128
+        ],
+        "pointsBoxBackupPoints": [],
+        "whiteToTransparent": true,
+        "blackToTransparent": true
+    }
+}
