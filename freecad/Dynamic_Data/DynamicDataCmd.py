@@ -40,7 +40,7 @@ try:
 except:
     QtWidgets = QtGui #compatibility for older versions of FreeCAD
 
-import FreeCAD, FreeCADGui, os, math, re, ast
+import FreeCAD, FreeCADGui, os, math, re, ast, json
 App = FreeCAD
 Gui = FreeCADGui
 __dir__ = os.path.dirname(__file__)
@@ -237,6 +237,8 @@ class DynamicDataBaseCommandClass:
             "XLink",
             "XLinkList",
             "XLinkSub",
+            "XLinkSubChild",
+            "XLinkSubGlobal",
             "XLinkSubHidden",
             "XLinkSubList",
             "YieldStrength",
@@ -402,6 +404,7 @@ class DynamicDataSettingsCommandClass(DynamicDataBaseCommandClass):
             lay.addWidget(self.form)
             self.setLayout(lay)
             self.form.KeepToolbar.setChecked(self.pg.GetBool('KeepToolbar', True))
+            self.form.HideQuantityData.setChecked(self.pg.GetBool('HideQuantityData', False))
             self.form.ContainerClass.setChecked(self.pg.GetBool('ContainerClass', True))
             self.form.CondensedToolbar.setChecked(self.pg.GetBool('CondensedToolbar', True))
             self.form.SupportViewObjectProperties.setChecked(self.pg.GetBool('SupportViewObjectProperties', False))
@@ -412,6 +415,7 @@ class DynamicDataSettingsCommandClass(DynamicDataBaseCommandClass):
 
         def closeEvent(self, event):
             self.pg.SetBool('KeepToolbar', self.form.KeepToolbar.isChecked())
+            self.pg.SetBool('HideQuantityData', self.form.HideQuantityData.isChecked())
             self.pg.SetBool('ContainerClass', self.form.ContainerClass.isChecked())
             self.pg.SetBool('CondensedToolbar', self.form.CondensedToolbar.isChecked())
             self.pg.SetBool('SupportViewObjectProperties', self.form.SupportViewObjectProperties.isChecked())
@@ -1623,31 +1627,43 @@ Clear that first and try again.""")
 # It addresses a bug in the App::PropertyQuantity property class in FreeCAD
 # where custom unit types are not saved to disk.  Such properties will revert back
 # to default float types when the files containing them are restored.  This class
-# works around that issue by creating a companion string property to save the value
-# when FreeCAD saves the file, and then upon restoring the document the units are
-# restored for the Quantity property from that companion string property
+# works around that issue by creating a string property to save the values for all
+# properties of this type.  Dynamic Data manages this string's value during normal
+# operation, and then when the document is restoring from disk Dynamic Data steps in
+# and restores the custom units.
 
 class Container:
 
     def __init__(self, obj):
         obj.Proxy = self
         self.updating = False
+        self.quantity_dictionary = {}
+        self.dictionary_version = None
 
     def createQuantityString(self, fp, prop):
+        """Create/update the JSON property used to serialize Quantity properties."""
 
-        string_prop = f"{prop}_String"
-
-        if string_prop not in fp.PropertiesList:
+        if "DynamicDataQuantityData" not in fp.PropertiesList:
             fp.addProperty(
                 "App::PropertyString",
-                string_prop,
-                fp.getGroupOfProperty(prop),
-                f"Companion to {prop}, edit this string to edit that property's unit type or value"
+                "DynamicDataQuantityData",
+                "Base",
+                "JSON data to hold App::PropertyQuantity data for serialization"
             )
+
+            pg = FreeCAD.ParamGet(
+                "User parameter:BaseApp/Preferences/Mod/DynamicData"
+            )
+
+            if pg.GetBool("HideQuantityData", False):
+                fp.setEditorMode("DynamicDataQuantityData", 2)
+
+        self.quantity_dictionary["Version"] = version
+        self.quantity_dictionary[prop] = str(getattr(fp, prop))
 
         self.updating = True
         try:
-            setattr(fp, string_prop, str(getattr(fp, prop)))
+            fp.DynamicDataQuantityData = json.dumps(self.quantity_dictionary)
         finally:
             self.updating = False
 
@@ -1665,75 +1681,97 @@ class Container:
         if getattr(self, "updating", False): #ignore signals caused by our own updates
             return
 
-        #create/update the string if the quantity property changes
+        if fp.Document.Restoring:
+            return
+
+        #create/update the dictionary if the quantity property changes
         if fp.getTypeIdOfProperty(prop) == "App::PropertyQuantity":
             self.createQuantityString(fp, prop)
 
-        #update the quantity property if the companion string property is changed
-        if prop.endswith("_String"):
+        #update the quantity property if the dictionary string property is changed
+        if prop == "DynamicDataQuantityData":
+            self.loadQuantityDictionary(fp)
+            self.setPropertiesFromDictionary(fp)
 
-            quantity_prop = prop[:-7]
+    def setPropertiesFromDictionary(self, fp):
+        """quantity_dictionary already updated when this is called"""
+        props_to_be_removed = []
+        for k,v in self.quantity_dictionary.items():
 
-            if quantity_prop not in fp.PropertiesList:
-                return
-
-            if fp.getTypeIdOfProperty(quantity_prop) != "App::PropertyQuantity":
-                return
-
-            expr = self.getOutExpr(fp, quantity_prop)
-            if expr != "":
-                FreeCAD.Console.PrintWarning(f"DynamicData: Property {quantity_prop} of dd object {fp.Label} is bound by an expression ({expr}), so we cannot set it by editing the companion string {prop} until that expression is reset or cleared.")
-                return
-
-            expression = getattr(fp, prop)
-
-            try:
-                quantity = FreeCAD.Units.Quantity(expression)
-            except Exception as exc:
-                print(f"Invalid quantity expression '{expression}': {exc}")
-                return
-
-            self.updating = True #block onChanged signal again (or at least ignore it)
-            try:
-                #always set the unit first, then the quantity, else it's a unit mismatch error
-                setattr(fp, quantity_prop, quantity.Unit)
-                setattr(fp, quantity_prop, expression)
-
-            except Exception as exc:
-                print(f"Could not update {quantity_prop}: {exc}")
-
-            finally:
-                self.updating = False #stop ignoring onChanged signal
-
-    def onDocumentRestored(self, fp):
-        #callback for when the document is reloaded, so we can fix the bug in FreeCAD
-        #where Quantity properties with non-float units always get restored to float types
-        self.updating = False
-
-        for prop in list(fp.PropertiesList):
-
-            if fp.getTypeIdOfProperty(prop) != "App::PropertyQuantity":
+            if k == "Version":
+                self.dictionary_version = v
                 continue
 
-            string_prop = f"{prop}_String"
-
-            if string_prop not in fp.PropertiesList:
+            if not hasattr(fp, k):
+                #user might have deleted that property or renamed it
+                props_to_be_removed.append(k)
                 continue
 
-            expression = getattr(fp, string_prop)
+            if fp.getTypeIdOfProperty(k) != "App::PropertyQuantity":
+                props_to_be_removed.append(k)
+                continue
 
             try:
-                quantity = FreeCAD.Units.Quantity(expression)
+                quantity = FreeCAD.Units.Quantity(v)
 
                 self.updating = True
                 try:
-                    setattr(fp, prop, quantity.Unit)
-                    setattr(fp, prop, expression)
+                    setattr(fp, k, quantity.Unit)
+                    setattr(fp, k, v)
                 finally:
                     self.updating = False
 
             except Exception as exc:
-                print(f"Could not restore {prop}: {exc}")
+                FreeCAD.Console.PrintCritical(f"DynamicData: Could not restore App::PropertyQuantity {k} in {fp.Document} during document restore: {exc}")
+
+        for p in props_to_be_removed:
+            del self.quantity_dictionary[p]
+
+        if props_to_be_removed:
+            self.updating = True
+            try:
+                fp.DynamicDataQuantityData = json.dumps(self.quantity_dictionary)
+            finally:
+                self.updating = False
+
+    def loadQuantityDictionary(self, fp):
+        """Update the dictionary from the JSON data."""
+
+        self.quantity_dictionary = {}
+
+        if hasattr(fp, "DynamicDataQuantityData"):
+            try:
+                data = json.loads(fp.DynamicDataQuantityData)
+
+                if not isinstance(data, dict):
+                    raise ValueError("DynamicData: loadQuantityDictionary() -> Expected a JSON dictionary")
+
+                if not all(
+                    isinstance(k, str) and bool(isinstance(v, str) or isinstance(v, float))
+                    for k, v in data.items()
+                ):
+                    raise ValueError("DynamicData:loadQuantityDictionary(): Invalid Quantity data entries")
+
+                self.quantity_dictionary = data
+
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                FreeCAD.Console.PrintCritical(
+                    f"DynamicData: Invalid Quantity serialization data: {fp.DynamicDataQuantityData} -> {exc}\n"
+                )
+
+    def onDocumentRestored(self, fp):
+        """callback for when the document is reloaded, so we can fix the bug in FreeCAD
+        where Quantity properties with non-float units always get restored to float types
+        strategy: store the data as json in a special string property called DynamicDataQuantityData
+        dictionary will contain key/value pairs in form of propertyName / string representation
+        example: "MyQuantityProperty":"5 km / h"
+
+        """
+
+        self.updating = False
+        self.loadQuantityDictionary(fp)
+        self.setPropertiesFromDictionary(fp)
+
 
     def execute(self, fp):
         pass
@@ -2146,26 +2184,43 @@ class MultiTextInput(QtGui.QDialog):
                 self.label4.setText(val)
                 self.label4.setStyleSheet("color:black;")
             return
-        elif self.Current == "LinkSubList":
+
+        elif self.Current in [
+            "LinkSubList",
+            "LinkSubListChild",
+            "LinkSubListGlobal",
+            "LinkSubListHidden",
+            "XLinkSubList",
+            "XLinkSubListChild",
+            "XLinkSubListGlobal",
+            "XLinkSubListHidden"
+        ]:
             try:
-                txt = self.cmd.getLinkSubList(val)
+                txt = self.cmd.getLinkSubList(val, self.obj.Document, "X" in self.Current)
                 self.label4.setText(f"{txt}")
                 self.label4.setStyleSheet("color:black;")
             except EvalError as ev:
                 self.label4.setText(ev.message)
                 self.label4.setStyleSheet("color:red;")
             return
-        elif self.Current == "LinkList" or self.Current == "LinkListGlobal" or self.Current == "LinkListChild":
+        elif self.Current in ["XLinkList",
+                              "LinkList",
+                              "LinkListGlobal",
+                              "LinkListChild"]:
             try:
-                txt = self.cmd.getLinkList(val)
+                txt = self.cmd.getLinkList(val, self.obj.Document, "X" in self.Current)
                 self.label4.setText(f"{txt}")
                 self.label4.setStyleSheet("color:black;")
             except EvalError as ev:
                 self.label4.setText(ev.message)
                 self.label4.setStyleSheet("color:red;")
             return
-        elif self.Current == "Link" or self.Current == "LinkChild" or self.Current == "LinkGlobal":
-            txt = self.cmd.getLink(val)
+        elif self.Current in ["XLink",
+                              "Link",
+                              "LinkChild",
+                              "LinkGlobal",
+                              "PlacementLink"]:
+            txt = self.cmd.getLink(val, self.obj.Document, "X" in self.Current)
             self.label4.setText(f"{txt}")
             self.label4.setStyleSheet("color:black;")
             return
@@ -2344,22 +2399,34 @@ class DynamicDataAddPropertyCommandClass(DynamicDataBaseCommandClass):
         self.obj.addProperty(f"App::Property{item}", self.propertyName, self.groupName, self.tooltip)
         doc.commitTransaction()
         doc.openTransaction("DynamicData: Set property value")
-        if item == "Link" or item == "LinkChild" or item == "LinkGlobal" or item == "PlacementLink":
+
+        if item in ["Link",
+                    "LinkChild",
+                    "LinkGlobal",
+                    "PlacementLink",
+                    "XLink",
+                    "XLinkSub",]:
             if self.value:
-                link = self.getObjectByNameOrLabel(self.value)
+                #link = self.getObjectByNameOrLabel(self.value, doc)
+                link = self.getLink(self.value, doc, "X" in item)
                 if link:
                     setattr(self.obj, self.propertyName, link)
-        elif item in ["LinkList","LinkListChild","LinkListGlobal"]:
+        elif item in ["LinkList","LinkListChild","LinkListGlobal","XLinkList"]:
             if self.value:
-                links = self.getLinkList(self.value)
+                links = self.getLinkList(self.value, doc, "X" in item)
                 if links:
                     setattr(self.obj, self.propertyName, links)
         elif item == "StringList" and self.value:
             val = self.value[1:-1] #strip the [] brackets
             vals = val.split(",") if "," in val else val.split(";") if ";" in val else ast.literal_eval(self.value)
             setattr(self.obj, self.propertyName, vals)
-        elif item == "LinkSubList" and self.value:
-            links = self.getLinkSubList(self.value)
+        elif item in ["LinkSubList",
+                      "LinkSubListChild",
+                      "LinkSubListGlobal",
+                      "LinkSubListHidden",
+                      "XLinkSubList",
+                    ] and self.value:
+            links = self.getLinkSubList(self.value, doc, "X" in self.Current)
             if links:
                 setattr(self.obj, self.propertyName, links)
         elif item == "Color" and self.value:
@@ -2397,8 +2464,9 @@ class DynamicDataAddPropertyCommandClass(DynamicDataBaseCommandClass):
                         "the users receiving the file will not be able to make use "
                         "of this feature.  On their machines the property will be a "
                         "unitless float.\n\n"
-                        "A separate property with _String appended to the property "
-                        "name will be created.  You can edit that string property to "
+                        "A separate property named DynamicDataQuantityData name will "
+                        "be created if it doesn't already exist.  You can edit that "
+                        "string property to "
                         "edit the Quantity property's unit and/or value, for example "
                         "you could change 5 km to 3m / s.  If you do this without "
                         "adding support with the Container class when opening the file "
@@ -2431,45 +2499,140 @@ class DynamicDataAddPropertyCommandClass(DynamicDataBaseCommandClass):
         dlg.deleteLater()
         return
 
-    def getLinkSubList(self, userstring):
-        """userstring will be in form
-        [(ObjectNameOrLabel,(Sub1,Sub2,Sub3...),(Object2NameOrLabel,(Face1,Vertex2,...))]
-        this converts to the list of tuples needed for setting a LinkSubList property"""
-        if not userstring:
-            return []
-        cleaned = re.sub(r'(\w+)', r'"\1"', userstring)
-        try:
-            names = ast.literal_eval(cleaned)
-        except:
-            raise EvalError(f"cannot evaluate {userstring}")
-        links = [self.getObjectByNameOrLabel(name[0]) if self.getObjectByNameOrLabel(name[0]) else None for name in names ]
-        links2 = []
-        for idx,link in enumerate(links):
-            links2.append((links[idx],names[1]))
-        return links2
+    def getLinkSubList(self, userstring, doc, allow_crossdocument=False):
+        """Converts LinkSubList or XLinkSubList input into a list of
+        (DocumentObject, subelement_tuple) pairs.
 
-    def getLinkList(self, userstring):
-        """userstring will be in the form:
-        [ObjectNameOrLabel,Object2NameOrLabel,...]
-        this converts to [<Part::Feature>,<Part::Feature>]"""
+        Accepts unquoted strings such as:
+        [(Sphere,(Vertex1,Face1)),(container_test#Cube,(Face1))]
+        """
+
         if not userstring:
             return []
-        cleaned = re.sub(r'(\w+)', r'"\1"', userstring)
-        try:
-            names = ast.literal_eval(cleaned)
-        except:
-            raise EvalError(f"cannot evaluate {userstring}")
-        links = [self.getObjectByNameOrLabel(name) if self.getObjectByNameOrLabel(name) else None for name in names]
+
+        if isinstance(userstring, str):
+            try:
+                cleaned = re.sub(
+                    r'(?<![\w"#])([\w#]+)(?![\w"])',
+                    r'"\1"',
+                    userstring
+                )
+
+                names = ast.literal_eval(cleaned)
+                FreeCAD.Console.PrintMessage(f"names = {names}\n")
+            except Exception as exc:
+                FreeCAD.Console.PrintCritical(
+                    f"LinkSubList parsing error: {type(exc).__name__}: {exc}\n"
+                )
+                raise EvalError(f"cannot evaluate {userstring}")
+
+
+        else:
+            names = userstring
+
+        links = []
+
+        for name, subelements in names:
+            if isinstance(name, str) and "#" in name:
+                docname, objname = name.split("#", 1)
+                target_doc = FreeCAD.getDocument(docname)
+
+                if target_doc is None:
+                    raise EvalError(f"Document not found: {docname}")
+
+                if target_doc != doc and not allow_crossdocument:
+                    raise EvalError(
+                        "Property does not support cross-document linking; "
+                        "see the XLinkSubList family of property types."
+                    )
+            else:
+                target_doc = doc
+                objname = name
+
+            link = self.getObjectByNameOrLabel(objname, target_doc)
+
+            if link is None:
+                raise EvalError(f"Object not found: {name}")
+
+            if isinstance(subelements, str):
+                subelements = (subelements,)
+
+            links.append((link, subelements))
+
         return links
 
-    def getLink(self, userstring):
+    def getLinkList(self, userstring, doc, allow_crossdocument=False):
+
+        """Converts LinkList or XLinkList input into a list of DocumentObjects.
+
+        Accepts unquoted strings such as:
+        [Sphere,Cube]
+        [Sphere,container_test2#Cube]
+        """
+
+        if not userstring:
+            return []
+
+        if isinstance(userstring, str):
+            try:
+                cleaned = re.sub(
+                    r'(?<![\w"#])([\w#]+)(?![\w"])',
+                    r'"\1"',
+                    userstring
+                )
+                names = ast.literal_eval(cleaned)
+
+            except Exception:
+                raise EvalError(f"cannot evaluate {userstring}")
+
+        else:
+            names = userstring
+
+        links = []
+
+        for name in names:
+
+            if isinstance(name, str) and "#" in name:
+
+                docname, objname = name.split("#", 1)
+                target_doc = FreeCAD.getDocument(docname)
+
+                if target_doc is None:
+                    raise EvalError(f"Document not found: {docname}")
+
+                if target_doc != doc and not allow_crossdocument:
+                    raise EvalError(
+                        "Property does not support cross-document linking; "
+                        "see XLinkList."
+                    )
+
+            else:
+                target_doc = doc
+                objname = name
+
+            link = self.getObjectByNameOrLabel(objname, target_doc)
+
+            if link is None:
+                raise EvalError(f"Object not found: {name}")
+
+            links.append(link)
+
+        return links
+
+    def getLink(self, userstring, doc, allow_crossdocument = False):
         """userstring will be of the form ObjectNameOrLabel"""
-        link = self.getObjectByNameOrLabel(userstring)
+        if allow_crossdocument and "#" in userstring:
+            docname, objname = userstring.split("#", 1)
+            target_doc = FreeCAD.getDocument(docname)
+            link = self.getObjectByNameOrLabel(objname, target_doc)
+            return link
+        elif not allow_crossdocument and "#" in userstring:
+            raise EvalError("Cross document linking not allowed for this property type.")
+        link = self.getObjectByNameOrLabel(userstring, doc)
         return link
 
-    def getObjectByNameOrLabel(self, nameOrLabel):
+    def getObjectByNameOrLabel(self, nameOrLabel, doc):
         """returns None if object is not found"""
-        doc = self.obj.Document
         retval = doc.getObject(nameOrLabel)
         if retval:
             return retval
@@ -2782,10 +2945,14 @@ Select new type for {prop}:<br/> </span>
         docu = self.obj.getDocumentationOfProperty(prop)
         group = self.obj.getGroupOfProperty(prop)
         val = getattr(self.obj, prop)
-
+        unit = None
+        if newType == "App::PropertyQuantity":
+            unit = getattr(self.obj, prop).Unit
         self.obj.removeProperty(prop)
         self.obj.addProperty(newType, prop, group, docu)
         try:
+            if unit:
+                setattr(self.obj, prop, unit)
             setattr(self.obj, prop, val)
         except:
             FreeCAD.Console.PrintError(f"""
