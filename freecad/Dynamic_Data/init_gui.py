@@ -17,7 +17,7 @@
 #   See the GNU Lesser General Public License for more details.                #
 #                                                                              #
 #   You should have received a copy of the GNU Lesser General Public License   #
-#   along with this library; if not, write to the Free Software Foundation,    # 
+#   along with this library; if not, write to the Free Software Foundation,    #
 #   Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA           #
 #                                                                              #
 ################################################################################
@@ -66,11 +66,13 @@ class DynamicDataWorkbench(Gui.Workbench):
     def Initialize(self):
         """This function is executed when FreeCAD starts"""
         import freecad.Dynamic_Data.DynamicDataCmd as DynamicDataCmd #needed files for FreeCAD commands
-        self.list = ["DynamicDataCreateObject", "DynamicDataAddProperty",
+        self.list = ["DynamicDataCreateObject", "DynamicDataToggleContainerClass",
+                    "DynamicDataAddProperty",
                     "DynamicDataEditEnumeration", "DynamicDataCreateConfiguration",
                     "DynamicDataRemoveProperty", "DynamicDataImportNamedConstraints",
                     "DynamicDataImportAliases","DynamicDataCopyProperty",
-                    "DynamicDataRenameProperty","DynamicDataRetypeProperty",
+                    "DynamicDataRenameProperty","DynamicDataEditQuantityProperty",
+                    "DynamicDataRetypeProperty",
                     "DynamicDataSetTooltip",
                     "DynamicDataMoveToNewGroup","DynamicDataSettings",
                     "DynamicDataCommands"] # A list of command names created in the line above

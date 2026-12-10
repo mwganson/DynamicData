@@ -23,6 +23,13 @@ With this workbench you can create custom FeaturePython objects to serve as cont
 
 Creates a new DynamicData container object.  Since DynamicData was first written FreeCAD has allowed all objects to receive dynamic properties, so you could put the custom properties in any object, but in doing so there is greater risk of creating inadvertently circular references between objects.  Another advantage to creating this container object is if it is the only such dd object in the document, then many of the toolbar commands can be active even where no object is selected.  (But if another object is selected, then the commands, such as the command to add a new property, will attempt to work on that object.)
 
+### Toggle Container Class
+![ToggleContainerClass icon](freecad/Dynamic_Data/Resources/icons/ToggleContainerClass.svg)
+
+This tool will either install the new (as of v2.79) Container and ContainerVP classes to the dd object or remove them from the object.  The default is to install these classes to new dd objects, but you can change this behavior in settings if you don't want them installed. Advantages: App::PropertyQuantity properties can be made to accept any type of unit, even custom units not currently available in FreeCAD; these custom units will be made persistent when saving and reloading a file; and you get a nicer-looking icon in the tree instead of the washed out gray default icon all App::FeaturePython objects get.  Disadvantages: If you share a file with other users that contains a dd
+object they will error messages about missing classes or modules; if the dd object contains a property of type App::PropertyQuantity that you have given custom unit types, they will only see the default unitless float type, and if your model requires the particular unit type, then it might not function properly on their machines.  As an example, suppose your Quantity property has a special unit to allow it to track the rotation speed of an axle in degrees per second (deg / s), so you set it to 10 deg/s.  If another user without the workbench
+installed opens that file he will just see the familiar quantity property with 10.0 as the value and no units associated with it.  This might also break the model in some cases.  If you are going to share a file with other users then you should probably toggle the classes off before sharing.  If the model is using custom units in one of these App::PropertyQuantity properties, then leave the classes toggled on and advise them to install DynamicData workbench.
+
 ### Add Property
 
 ![AddProperty icon](freecad/Dynamic_Data/Resources/icons/AddProperty.svg)
@@ -193,6 +200,72 @@ Change the type of a dynamic property.  Works similarly to rename property excep
 
 Change the tooltip of a dynamic property.  The tooltip is the brief message that is displayed when hovering the mouse pointer over the property in the property view.  This can be useful as a note to yourself or to other users as to the purpose of the property.
 
+### Edit Quantity Property
+![Edit Quantity icon](freecad/Dynamic_Data/Resources/icons/EditQuantity.svg)
+
+The App::PropertyQuantity properties are very special and unique in FreeCAD in that they can take on any custom unit type.  For example, the same property might be 10 meters, or 5 liters or 9.8 meters / second ^2 or 12 Ohms, and the list goes on and on.  But there is a problem.  Due to a bug in FreeCAD if you set one of these properties to 9.8 meters / second, save the file, and then reload the file, you will find now you have a unitless float value of 9.8 in that property.  The units are not being serialized.  Another problem, there is no way in the GUI to set these to custom unit types.  We can do it easily enough in python with a macro or with DynamicData v2.79 or later, but the serialization issue would still be there.  That's where the new Container class comes in.  It handles the serialization for you.
+
+The way this works is dd creates a companion string property for the App::PropertyQuantity contained in a dd object.  If the original App::PropertyQuantity property is "RPM", then the companion string will be "RPM_String".  RPM_String in this example will hold the string representation of the RPM, and it gets updated every time RPM changes.  The reverse is also true.  You can update RPM by editing RPM_String, as long as RPM is not bound by an expression, especially handy when you want to change the units.  When the file is saved to disk, FreeCAD takes care of putting the string into the file, and when the file is opened from disk, DynamicData handles updating the Quantity property from that string companion.  This is handled by Container class if it is installed, otherwise the Quantity property will not be restored.
+
+Setting the units can be done in the add new property dialog, via the companion string, or in this command's special dialog for editing this property type.  The dialog supports 2 modes of operation.  In Edit quantity expression mode you can edit the string representation and update the units and/or value there, identically to how you would do it by editing the companion string.  In Edit dimension mode you can edit the fundamental dimensions that FreeCAD uses to define unit types.  There is a list of 8 integer values, one for each of the 8 dimensions: Length, Mass, Time, Electric current, Temperature, Amount of substance (in mol), Luminous intensity, and last but not least, Angle.  The integer value for each is the exponent, 0 meaning don't use this dimension, 1 meaning use it, 2 meaning square it, 3 meaning cube it, etc, and a negative value means put it in the denominator.  For example, 9.8 meters / second^2 would have 1 for Length dimension and -2 for Time dimension because it is length / time^2.  Or you could just use the Acceleration property type for this example, but what if you wanted to model how a volume changes over time?  There might not be a ready made property type for that purpose, so you could use a Quantity type with Length^3 / time for that.
+
+Note: FreeCAD normalizes all of these dimensions and displays them in that unit, depending on which Unit System is active.  For example, in US Customary all lengths are displayed in inches and in Standard metric all lengths are in millimeters.  At times the value in the companion string might look different from the Quantity property value, but they are in reality the same, and will synch up the next time the Quantity property changes.
+
+In the other mode in the dialog you can edit the dimensions directly.  FreeCAD recognizes these Physical types below with these particular signatures:
+FreeCAD recognized physical types
+<pre>
+Physical Type               Unit Signature             Value 
+                            (L, M, T, I, Θ, N, J, A)   1.0
+Acceleration                (1, 0, -2, 0, 0, 0, 0, 0)  1.000000 mm/s^2
+AmountOfSubstance           (0, 0, 0, 0, 0, 1, 0, 0)   1.000000 mol
+Angle                       (0, 0, 0, 0, 0, 0, 0, 1)   1.000000°
+Area                        (2, 0, 0, 0, 0, 0, 0, 0)   1.000000 mm^2
+Concentration               (-3, 0, 0, 0, 0, 1, 0, 0)  1000000.000000 mol/l
+CurrentDensity              (-2, 0, 0, 1, 0, 0, 0, 0)  1.000000 A/mm^2
+Density                     (-3, 1, 0, 0, 0, 0, 0, 0)  1.000000 kg/mm^3
+DissipationRate             (2, 0, -3, 0, 0, 0, 0, 0)  0.000001 W/kg
+DynamicViscosity            (-1, 1, -1, 0, 0, 0, 0, 0) 1000.000000 Pa*s
+ElectricCharge              (0, 0, 1, 1, 0, 0, 0, 0)   1.000000 C
+ElectricCurrent             (0, 0, 0, 1, 0, 0, 0, 0)   1.000000 A
+ElectricPotential           (2, 1, -3, -1, 0, 0, 0, 0) 0.001000 mV
+ElectricalConductance       (-2, -1, 3, 2, 0, 0, 0, 0) 1000000.000000 S
+ElectricalConductivity      (-3, -1, 3, 2, 0, 0, 0, 0) 1000.000000 MS/m
+ElectricalInductance        (2, 1, -2, -2, 0, 0, 0, 0) 1.000000 µH
+ElectricalResistance        (2, 1, -3, -2, 0, 0, 0, 0) 0.000001 Ohm
+ElectromagneticPotential    (1, 1, -2, -1, 0, 0, 0, 0) 0.001000 Wb/m
+Force                       (1, 1, -2, 0, 0, 0, 0, 0)  1.000000 mN
+Frequency                   (0, 0, -1, 0, 0, 0, 0, 0)  1.000000 Hz
+HeatFlux                    (0, 1, -3, 0, 0, 0, 0, 0)  1.000000 W/m^2
+InverseArea                 (-2, 0, 0, 0, 0, 0, 0, 0)  100.000000 1/cm^2
+InverseLength               (-1, 0, 0, 0, 0, 0, 0, 0)  1.000000 1/mm
+InverseVolume               (-3, 0, 0, 0, 0, 0, 0, 0)  1.000000 1/mm^3
+KinematicViscosity          (2, 0, -1, 0, 0, 0, 0, 0)  1.000000 mm^2/s
+Length                      (1, 0, 0, 0, 0, 0, 0, 0)   1.000000 mm
+LuminousIntensity           (0, 0, 0, 0, 0, 0, 1, 0)   1.000000 cd
+MagneticFieldStrength       (-1, 0, 0, 1, 0, 0, 0, 0)  1000.000000 A/m
+MagneticFlux                (2, 1, -2, -1, 0, 0, 0, 0) 0.000001 Wb
+MagneticFluxDensity         (0, 1, -2, -1, 0, 0, 0, 0) 1.000000 T
+Mass                        (0, 1, 0, 0, 0, 0, 0, 0)   1.000000 kg
+MassMomentOfInertia         (2, 1, 0, 0, 0, 0, 0, 0)   1.000000 kg*mm^2
+Moment                      (2, 1, -2, 0, 0, 0, 0, 0)  0.000001 Nm
+Power                       (2, 1, -3, 0, 0, 0, 0, 0)  1.000000 µW
+Pressure                    (-1, 1, -2, 0, 0, 0, 0, 0) 1000.000000 Pa
+SpecificEnergy              (2, 0, -2, 0, 0, 0, 0, 0)  0.000001 m^2/s^2
+SpecificHeat                (2, 0, -2, 0, -1, 0, 0, 0) 0.000001 J/kg/K
+Stiffness                   (0, 1, -2, 0, 0, 0, 0, 0)  1.000000 N/m
+StiffnessDensity            (-2, 1, -2, 0, 0, 0, 0, 0) 1.000000 MPa/m
+SurfaceChargeDensity        (-2, 0, 1, 1, 0, 0, 0, 0)  1.000000 C/mm^2
+Temperature                 (0, 0, 0, 0, 1, 0, 0, 0)   1.000000 K
+ThermalConductivity         (1, 1, -3, 0, -1, 0, 0, 0) 0.001000 W/m/K
+ThermalExpansionCoefficient (0, 0, 0, 0, -1, 0, 0, 0)  1.000000 mm/mm/K
+ThermalTransferCoefficient  (0, 1, -3, 0, -1, 0, 0, 0) 1.000000 W/m^2/K
+TimeSpan                    (0, 0, 1, 0, 0, 0, 0, 0)   1.000000 s
+Velocity                    (1, 0, -1, 0, 0, 0, 0, 0)  1.000000 mm/s
+Volume                      (3, 0, 0, 0, 0, 0, 0, 0)   1.000000 mm^3
+VolumeChargeDensity         (-3, 0, 1, 1, 0, 0, 0, 0)  1.000000 C/mm^3
+VolumeFlowRate              (3, 0, -1, 0, 0, 0, 0, 0)  1.000000 mm^3/s</pre>
+I compiled that list by checking all 8 dimensions with values ranging from -3 to +3, so if there are any outside that range, they didn't make the list above.  You could use any of the above to create a custom unit type or even use any of the millions of other combinations to come up with your own.  Many, if not all, of the above have custom property types, and I advise to use the custom times when possible, but you might need a different unit type not listed here, and that's very doable with the App::PropertyQuantity property types.
+
 ### Move to new group
 
 Move dynamic properties to a different group, or create a new group to put them in.  This also allows to rename groups by moving all properties from it into a new group.  Only dynamic properties are supported, but the object container need not be a DynamicData object.
@@ -227,10 +300,16 @@ If this is True when you create a new dd object it will be added to the currentl
 When you add a new property type you are presented with a list of property types to select from. This list is sorted alphabetically beginning with "Acceleration".  But before we get to the "Acceleration" property type we have at the top of the list the most recently used property types, which are sorted in the order of most recently used.  This setting allows you to choose how many of the most recently used property types you want listed before we get to the rest of the alphabetized list.  A setting of 0 here would disable the most recently used list.  Default is 5.  Maximum is 25.  This value is stored in FreeCAD's parameters, accessible via Tools menu -> Edit Parameters.  This parameter is an Integer type in BaseApp -> Preferences -> Mod -> DynamicData -> mruLength.
 
 ### Release notes
+* 2026.12.05 (version 2.79)<br/>
+** Add Container and ContainerVP proxy classes
+** Add support for App::PropertyQuantity customizable unit types
+** Add Edit Quantity Property command for customizing these properties
+** Add command to toggle installation of the Container class
+** Fix areas in the workbench where Quantity properties need special handling, such as copying, creating, renaming, and retyping.
 * 2025.11.26 (version 2.78)<br/>
 ** Add SPDX license identifiers
 ** Add SPDX file notices
-** Update copyright headers 
+** Update copyright headers
 * 2025.11.26 (version 2.77)<br/>
 ** update icon path in package.xml -- thanks @marcuspollio<br/>
 * 2025.10.29 (version 2.76)<br/>

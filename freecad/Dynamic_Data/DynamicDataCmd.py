@@ -17,7 +17,7 @@
 #   See the GNU Lesser General Public License for more details.                #
 #                                                                              #
 #   You should have received a copy of the GNU Lesser General Public License   #
-#   along with this library; if not, write to the Free Software Foundation,    # 
+#   along with this library; if not, write to the Free Software Foundation,    #
 #   Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA           #
 #                                                                              #
 ################################################################################
@@ -25,8 +25,8 @@
 __title__   = "DynamicData"
 __author__  = "Mark Ganson <TheMarkster>"
 __url__     = "https://github.com/mwganson/DynamicData"
-__date__    = "2025.11.26"
-__version__ = "2.78"
+__date__    = "2026.12.05"
+__version__ = "2.79"
 
 version = float(__version__)
 mostRecentTypes=[]
@@ -35,8 +35,12 @@ mostRecentTypesLength = 5 #will be updated from parameters
 
 from FreeCAD import Gui
 from PySide import QtCore, QtGui
+try:
+    from PySide import QtWidgets
+except:
+    QtWidgets = QtGui #compatibility for older versions of FreeCAD
 
-import FreeCAD, FreeCADGui, os, math, re, ast
+import FreeCAD, FreeCADGui, os, math, re, ast, json
 App = FreeCAD
 Gui = FreeCADGui
 __dir__ = os.path.dirname(__file__)
@@ -125,12 +129,28 @@ class DynamicDataBaseCommandClass:
     def PropertyTypes(self):
          return [
             "Acceleration",
+            "AmountOfSubstance",
             "Angle",
             "Area",
+            "AreaMomentOfInertia",
             "Bool",
             "Color",
+            "CompressiveStrength",
+            "CurrentDensity",
+            "Density",
             "Direction",
+            "DissipationRate",
             "Distance",
+            "DynamicViscosity",
+            "ElectricCharge",
+            "ElectricCurrent",
+            "ElectricPotential",
+            "ElectricalCapacitance",
+            "ElectricalConductance",
+            "ElectricalConductivity",
+            "ElectricalInductance",
+            "ElectricalResistance",
+            "ElectromagneticPotential",
             "Enumeration",
             "File",
             "FileIncluded",
@@ -139,41 +159,93 @@ class DynamicDataBaseCommandClass:
             "FloatList",
             "Font",
             "Force",
+            "Frequency",
+            "HeatFlux",
             "Integer",
             "IntegerConstraint",
             "IntegerList",
+            "InverseArea",
+            "InverseLength",
+            "InverseVolume",
+            "KinematicViscosity",
             "Length",
             "Link",
             "LinkChild",
             "LinkGlobal",
+            "LinkHidden",
             "LinkList",
             "LinkListChild",
             "LinkListGlobal",
+            "LinkListHidden",
+            "LinkSub",
+            "LinkSubChild",
+            "LinkSubGlobal",
+            "LinkSubHidden",
             "LinkSubList",
+            "LinkSubListChild",
+            "LinkSubListGlobal",
+            "LinkSubListHidden",
+            "LuminousIntensity",
+            "MagneticFieldStrength",
+            "MagneticFlux",
+            "MagneticFluxDensity",
+            "Magnetization",
+            "Map",
+            "Mass",
+            "MassMomentOfInertia",
             "Material",
             "MaterialList",
             "Matrix",
+            "Moment",
             "Path",
             "Percent",
+            "PersistentObject",
             "Placement",
             "PlacementLink",
             "Position",
+            "Power",
             "Precision",
             "Pressure",
             "Quantity",
             "QuantityConstraint",
             "Rotation",
+            "ShearModulus",
+            "SpecificEnergy",
+            "SpecificHeat",
             "Speed",
+            "Stiffness",
+            "StiffnessDensity",
             "String",
             "StringList",
+            "SurfaceChargeDensity",
             "Temperature",
+            "ThermalConductivity",
+            "ThermalExpansionCoefficient",
+            "ThermalTransferCoefficient",
+            "Time",
+            "UltimateTensileStrength",
+            "VacuumPermittivity",
             "Vector",
             "VectorList",
             "VectorDistance",
-            "Volume"]
+            "Velocity",
+            "Volume",
+            "VolumeChargeDensity",
+            "VolumeFlowRate",
+            "VolumetricThermalExpansionCoefficient",
+            "Work",
+            "XLink",
+            "XLinkList",
+            "XLinkSub",
+            "XLinkSubChild",
+            "XLinkSubGlobal",
+            "XLinkSubHidden",
+            "XLinkSubList",
+            "YieldStrength",
+            "YoungsModulus",]
 
 
-    def getAllProperties(self, obj, includeViewProps = False, blacklist=[]):
+    def getAllProperties(self, obj, includeViewProps=False, blacklist=[]):
         """get all the properties that we might want to copy or set"""
         props = [prop for prop in obj.PropertiesList if not prop in blacklist]
         if includeViewProps:
@@ -182,10 +254,33 @@ class DynamicDataBaseCommandClass:
             viewProps = []
         return props + viewProps
 
+    def getOutExpr(self, obj, prop):
+        """get the expression set for this property, if any"""
+        #expr will be a list of tuples[(propname, expression)]
+        expressions = obj.ExpressionEngine
+        expr = ""
+        for expression in expressions:
+            if prop == expression[0]:
+                expr = expression[1]
+        return expr
+
     def getDynamicProperties(self, obj):
         """get the list of the dynamic properties of obj"""
-        props = [p for p in obj.PropertiesList if self.isDynamic(obj,p)]
+        props = [p for p in obj.PropertiesList if self.isDynamic(obj, p)]
         return props
+
+    def isContainerClassInstalled(self, obj):
+        """Check if the Container proxy is already installed"""
+        return obj.Proxy is not None
+
+    def toggleContainerClass(self, obj, on=True):
+        """Toggles the dd object proxy to the Container class or None."""
+        if on:
+            Container(obj)
+            ContainerVP(obj.ViewObject)
+        else:
+            obj.Proxy = None
+            obj.ViewObject.Proxy = 0
 
     def getGroup(self, obj, prop):
         """return the name of the group this property is in"""
@@ -195,7 +290,7 @@ class DynamicDataBaseCommandClass:
             return None
         return obj.getGroupOfProperty(prop)
 
-    def getGroups(self,obj,skipList=[]):
+    def getGroups(self, obj, skipList=[]):
         """get the groups of obj, skipping those in skipList"""
         props = [p for p in obj.PropertiesList if obj.getPropertyStatus(p) == [21]]
         groups = []
@@ -205,7 +300,7 @@ class DynamicDataBaseCommandClass:
                 groups.append(group)
         return groups
 
-    def isDynamic(self,obj,prop):
+    def isDynamic(self, obj, prop):
         """checks whether prop is a dynamic property and not a built-in property
         of obj"""
         if prop == "DynamicData":
@@ -309,6 +404,8 @@ class DynamicDataSettingsCommandClass(DynamicDataBaseCommandClass):
             lay.addWidget(self.form)
             self.setLayout(lay)
             self.form.KeepToolbar.setChecked(self.pg.GetBool('KeepToolbar', True))
+            self.form.HideQuantityData.setChecked(self.pg.GetBool('HideQuantityData', False))
+            self.form.ContainerClass.setChecked(self.pg.GetBool('ContainerClass', True))
             self.form.CondensedToolbar.setChecked(self.pg.GetBool('CondensedToolbar', True))
             self.form.SupportViewObjectProperties.setChecked(self.pg.GetBool('SupportViewObjectProperties', False))
             self.form.AddToActiveContainer.setChecked(self.pg.GetBool('AddToActiveContainer', False))
@@ -318,6 +415,8 @@ class DynamicDataSettingsCommandClass(DynamicDataBaseCommandClass):
 
         def closeEvent(self, event):
             self.pg.SetBool('KeepToolbar', self.form.KeepToolbar.isChecked())
+            self.pg.SetBool('HideQuantityData', self.form.HideQuantityData.isChecked())
+            self.pg.SetBool('ContainerClass', self.form.ContainerClass.isChecked())
             self.pg.SetBool('CondensedToolbar', self.form.CondensedToolbar.isChecked())
             self.pg.SetBool('SupportViewObjectProperties', self.form.SupportViewObjectProperties.isChecked())
             self.pg.SetBool('AddToActiveContainer', self.form.AddToActiveContainer.isChecked())
@@ -344,8 +443,6 @@ class DynamicDataSettingsCommandClass(DynamicDataBaseCommandClass):
 
 
 #Gui.addCommand("DynamicDataKeepToolbar", DynamicDataKeepToolbarCommandClass())
-
-
 ####################################################################################
 # Create the dynamic data container object
 
@@ -362,6 +459,10 @@ class DynamicDataCreateObjectCommandClass(DynamicDataBaseCommandClass):
         doc = FreeCAD.ActiveDocument
         doc.openTransaction("CreateObject")
         a = doc.addObject("App::FeaturePython","dd")
+        pg = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/DynamicData")
+        if pg.GetBool('ContainerClass', True):
+            self.toggleContainerClass(a, True)
+
         a.addProperty("App::PropertyStringList","DynamicData").DynamicData=self.getHelp()
         setattr(a.ViewObject,'DisplayMode',['0']) #avoid enumeration -1 warning
         doc.commitTransaction()
@@ -390,6 +491,69 @@ class DynamicDataCreateObjectCommandClass(DynamicDataBaseCommandClass):
 ]
 
 #Gui.addCommand("DynamicDataCreateObject", DynamicDataCreateObjectCommandClass())
+
+####################################################################################
+# toggle container class installation status
+
+class DynamicDataToggleContainerClassCommandClass(DynamicDataBaseCommandClass):
+    """Toggle Container Proxy Class Install or Remove"""
+
+    def GetResources(self):
+        return {'Pixmap'  : os.path.join( iconPath , 'ToggleContainerClass.svg'),
+                'MenuText': "Toggle Container C&lass",
+                'Accel'   : "Ctrl+Shift+D,L",
+                'ToolTip' : "Install or uninstall the Container proxy class"}
+
+    def __init__(self):
+        self.obj = None #will be the dd object
+
+    def IsInstalled(self):
+        """returns True if the proxy is already installed"""
+        if hasattr(self.obj, "Proxy") \
+            and self.obj.Proxy is not None:
+            return True
+        else:
+            return False
+
+    def Activated(self):
+        doc = FreeCAD.ActiveDocument
+        if not self.IsInstalled():
+            transaction_msg = f"Install Container Proxy to {self.obj.Label}"
+            msg = f"Container Proxy installed to {self.obj.Label}"
+        else:
+            transaction_msg = f"Remove Container Proxy from {self.obj.Label}"
+            msg = f"Container Proxy removed from {self.obj.Label}"
+
+        doc.openTransaction(transaction_msg)
+        self.toggleContainerClass(self.obj, not self.IsInstalled())
+        doc.commitTransaction()
+        FreeCAD.Console.PrintNotification(msg)
+        doc.recompute()
+        return
+
+    def IsActive(self):
+        if not FreeCAD.ActiveDocument:
+            return False
+        selection = Gui.Selection.getSelection()
+        if len(selection) == 1:
+            self.obj = selection[0]
+            return True
+        #in case nothing is selected we can use the dd object, but only if there is only 1 dd object
+        objs = [obj for obj in FreeCAD.ActiveDocument.Objects if hasattr(obj, "DynamicData")]
+        if len(objs) == 1:
+            self.obj = objs[0]
+            return True
+        return False
+
+
+
+    def getHelp(self):
+        return ["Created with DynamicData (v"+__version__+") workbench.",
+                "This is a simple container object built",
+                "for holding custom properties."
+]
+
+#Gui.addCommand("DynamicDataToggleContainerClass", DynamicDataToggleContainerClassCommandClass())
 
 ####################################################################################
 # Create or edit an existing configuration
@@ -1040,6 +1204,839 @@ Enumeration to edit.  Create one first, and then try again.\n")
 #Gui.addCommand("DynamicDataEditEnumeration", DynamicDataEditEnumerationCommandClass())
 
 ####################################################################################
+# a dialog for the Quantity property unit editor
+
+class QuantityPropertyEditor(QtWidgets.QDialog):
+    DIMENSIONS = [
+        ("Length", "L", "mm"),
+        ("Mass", "M", "kg"),
+        ("Time", "T", "s"),
+        ("Electric current", "I", "A"),
+        ("Temperature", "Θ", "K"),
+        ("Amount of substance", "N", "mol"),
+        ("Luminous intensity", "J", "cd"),
+        ("Angle", "A", "deg"),
+    ]
+
+    def __init__(self, obj, propertyName, cmd, parent=None):
+        super().__init__(parent)
+
+        self.obj = obj
+        self.cmd = cmd
+        self.propertyName = propertyName
+        self._updating = False
+
+        original = getattr(obj, propertyName)
+        self.originalExpression = str(original)
+        self.originalValue = original.Value
+        self.originalSignature = tuple(original.Unit.Signature)
+
+        # The most recently evaluated, valid numerical magnitude.
+        self.currentValue = self.originalValue
+
+        self.setWindowTitle(f"Editing {self.propertyName}")
+        self.setMinimumWidth(470)
+
+        self._buildUi()
+        self._connectSignals()
+        self.reset()
+        self._onModeChanged(True)
+
+    # ------------------------------------------------------------------
+    # UI
+    # ------------------------------------------------------------------
+
+    def _buildUi(self):
+        layout = QtWidgets.QVBoxLayout(self)
+
+        self.modeGroup = QtWidgets.QGroupBox("Editing mode")
+        modeLayout = QtWidgets.QHBoxLayout(self.modeGroup)
+
+        self.expressionModeButton = QtWidgets.QRadioButton(
+            "Edit quantity expression"
+        )
+        self.dimensionModeButton = QtWidgets.QRadioButton(
+            "Edit dimensions"
+        )
+
+        self.expressionModeButton.setChecked(True)
+
+        modeLayout.addWidget(self.expressionModeButton)
+        modeLayout.addWidget(self.dimensionModeButton)
+
+        layout.addWidget(self.modeGroup)
+
+        expressionLayout = QtWidgets.QFormLayout()
+
+        self.expressionEdit = QtWidgets.QLineEdit()
+        expressionLayout.addRow(
+            "Quantity expression:",
+            self.expressionEdit
+        )
+
+        #will indicate if this property is uneditable because it is bound by an expression
+        self.expressionStatusLabel = QtWidgets.QLabel()
+        expressionLayout.addWidget(self.expressionStatusLabel)
+        self.expressionStatusLabel.setStyleSheet("color: #c0392b;")
+
+        outexpr = self.cmd.getOutExpr(self.obj, self.propertyName)
+
+        if outexpr != "":
+            self.expressionStatusLabel.setText(f"""{self.propertyName} cannot be edited because it is bound by an expression:
+"{outexpr}".
+Clear that first and try again.""")
+
+        layout.addLayout(expressionLayout)
+
+        dimensionsGroup = QtWidgets.QGroupBox("Fundamental dimensions")
+        dimensionsLayout = QtWidgets.QGridLayout(dimensionsGroup)
+
+        self.exponentSpins = []
+
+        for i, (name, symbol, unit) in enumerate(self.DIMENSIONS):
+            label = QtWidgets.QLabel(
+                f"{name} ({symbol})"
+            )
+
+            spin = QtWidgets.QSpinBox()
+            spin.setRange(-127, 127)
+            spin.setAlignment(QtCore.Qt.AlignRight)
+
+            dimensionsLayout.addWidget(label, i, 0)
+            dimensionsLayout.addWidget(spin, i, 1)
+
+            self.exponentSpins.append(spin)
+
+        layout.addWidget(dimensionsGroup)
+
+        infoGroup = QtWidgets.QGroupBox("Unit information")
+        infoLayout = QtWidgets.QFormLayout(infoGroup)
+
+        self.typeLabel = QtWidgets.QLabel()
+        self.formulaLabel = QtWidgets.QLabel()
+        self.signatureLabel = QtWidgets.QLabel()
+
+        self.signatureLabel.setTextInteractionFlags(
+            QtCore.Qt.TextSelectableByMouse
+        )
+
+        infoLayout.addRow("Physical type:", self.typeLabel)
+        infoLayout.addRow("Dimensional formula:", self.formulaLabel)
+        infoLayout.addRow("Signature:", self.signatureLabel)
+        self.quantityLabel = QtWidgets.QLabel()
+        self.quantityLabel.setTextInteractionFlags(
+            QtCore.Qt.TextSelectableByMouse
+        )
+        infoLayout.addRow("Evaluated quantity:", self.quantityLabel)
+
+        layout.addWidget(infoGroup)
+
+        self.statusLabel = QtWidgets.QLabel()
+        self.statusLabel.setWordWrap(True)
+        self.statusLabel.setMinimumHeight(28)
+        layout.addWidget(self.statusLabel)
+
+        buttonLayout = QtWidgets.QHBoxLayout()
+        buttonLayout.addStretch()
+
+        self.resetButton = QtWidgets.QPushButton("Reset")
+        self.buttonBox = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok
+            | QtWidgets.QDialogButtonBox.Cancel
+        )
+
+        buttonLayout.addWidget(self.resetButton)
+        buttonLayout.addWidget(self.buttonBox)
+
+        layout.addLayout(buttonLayout)
+
+    def _connectSignals(self):
+        self.expressionModeButton.toggled.connect(
+            self._onModeChanged
+        )
+        self.dimensionModeButton.toggled.connect(
+            self._onModeChanged
+        )
+
+        self.expressionEdit.textChanged.connect(
+            self._onExpressionChanged
+        )
+
+        for spin in self.exponentSpins:
+            spin.valueChanged.connect(
+                self._onDimensionsChanged
+            )
+
+        self.resetButton.clicked.connect(self.reset)
+        self.buttonBox.accepted.connect(self.accept)
+        self.buttonBox.rejected.connect(self.reject)
+
+    # ------------------------------------------------------------------
+    # Quantity and unit helpers
+    # ------------------------------------------------------------------
+
+    def _evaluateExpression(self, expression):
+        quantity = App.Units.Quantity(expression)
+
+        return (
+            quantity,
+            quantity.Value,
+            quantity.Unit,
+            tuple(quantity.Unit.Signature)
+        )
+
+    def _getSignature(self):
+        return tuple(
+            spin.value() for spin in self.exponentSpins
+        )
+
+    def _setSignature(self, signature):
+        self._updating = True
+        blockers = [
+            QtCore.QSignalBlocker(spin)
+            for spin in self.exponentSpins
+        ]
+
+        try:
+            for spin, exponent in zip(
+                self.exponentSpins, signature
+            ):
+                spin.setValue(exponent)
+        finally:
+            del blockers
+            self._updating = False
+
+        self._updateUnitInformation()
+
+    def _makeUnitExpression(self, signature):
+        """
+        build a parser-friendly unit expression from the
+        FreeCAD fundamental dimension signature.
+        """
+        numerator = []
+        denominator = []
+
+        for exponent, (_, _, symbol) in zip(
+            signature, self.DIMENSIONS
+        ):
+            if exponent == 0:
+                continue
+
+            power = abs(exponent)
+
+            if power == 1:
+                factor = symbol
+            else:
+                factor = f"{symbol}^{power}"
+
+            # a negative value indicates this dimension is in the denominator
+            if exponent > 0:
+                numerator.append(factor)
+            else:
+                denominator.append(factor)
+
+        if not numerator:
+            numerator.append("1")
+
+        unitExpression = "*".join(numerator)
+
+        if denominator:
+            unitExpression += "/" + "*".join(denominator)
+
+        return unitExpression
+
+    def _formatExpression(self, value, signature):
+        valueText = format(value, ".15g")
+        unitText = self._makeUnitExpression(signature)
+
+        if unitText == "1":
+            return valueText
+
+        return f"{valueText} {unitText}"
+
+    # ------------------------------------------------------------------
+    # Unit information display
+    # ------------------------------------------------------------------
+
+    def _updateUnitInformation(self):
+        signature = self._getSignature()
+        unit = App.Units.Unit(*signature)
+        """
+        See https://wiki.freecad.org/Quantity
+        Units have some combination of these 8 dimensions in FreeCAD:
+        Length (mm), Mass (kg), Time (s), Current (A),
+        Temperature (K), Amount (mol), Luminosity (cd), and Angle (rad)
+        These are represented by the following symbols.
+        """
+        symbols = [
+            "L", "M", "T", "I", "Θ", "N", "J", "A"
+        ]
+
+        terms = []
+
+        for symbol, exponent in zip(symbols, signature):
+            if exponent == 0:
+                continue
+
+            if exponent == 1:
+                terms.append(symbol)
+            else:
+                terms.append(f"{symbol}^{exponent}")
+
+        formula = " ".join(terms) if terms else "1"
+
+        self.typeLabel.setText(str(unit.Type))
+        self.formulaLabel.setText(formula)
+        self.signatureLabel.setText(str(signature))
+        try:
+            quantity, value, unit, signature = self._evaluateExpression(self.expressionEdit.text())
+        except Exception as exc:
+            self._showError(str(exc))
+            return
+        self.quantityLabel.setText(str(quantity))
+
+    # ------------------------------------------------------------------
+    # Expression-editing mode
+    # ------------------------------------------------------------------
+
+    def _onExpressionChanged(self, expression):
+        if self._updating or not self.expressionModeButton.isChecked():
+            return
+
+        expression = expression.strip()
+
+        if not expression:
+            self._showError("Enter a quantity expression.")
+            return
+
+        try:
+            quantity, value, unit, signature = self._evaluateExpression(
+                expression
+            )
+        except Exception as exc:
+            self._showError(str(exc))
+            return
+
+        self.currentValue = value
+        self.quantityLabel.setText(str(quantity))
+        self._setSignature(signature)
+        self._showSuccess()
+
+    # ------------------------------------------------------------------
+    # Dimension-editing mode
+    # ------------------------------------------------------------------
+
+    def _onDimensionsChanged(self, _value):
+        if self._updating or self.expressionModeButton.isChecked():
+            return
+
+        signature = self._getSignature()
+
+        self._updateUnitInformation()
+
+        expression = self._formatExpression(
+            self.currentValue, signature
+        )
+
+        self._updating = True
+        self.expressionEdit.setText(expression)
+        self._updating = False
+
+        self._showSuccess()
+
+    # ------------------------------------------------------------------
+    # Mode switching
+    # ------------------------------------------------------------------
+
+    def _onModeChanged(self, checked):
+        if not checked or self._updating:
+            return
+
+        expressionMode = self.expressionModeButton.isChecked()
+
+        self.expressionEdit.setReadOnly(not expressionMode)
+
+        for spin in self.exponentSpins:
+            spin.setReadOnly(expressionMode)
+
+        if expressionMode:
+            self._onExpressionChanged(
+                self.expressionEdit.text()
+            )
+        else:
+            self._updateUnitInformation()
+    # ------------------------------------------------------------------
+    # Status messages
+    # ------------------------------------------------------------------
+
+    def _showError(self, message):
+        self.statusLabel.setText(message)
+        self.statusLabel.setStyleSheet(
+            "color: #c0392b;"
+        )
+
+    def _showSuccess(self):
+        self.statusLabel.clear()
+        self.statusLabel.setStyleSheet("")
+
+    # ------------------------------------------------------------------
+    # Reset and accept
+    # ------------------------------------------------------------------
+
+    def reset(self):
+        self._updating = True
+
+        self.expressionModeButton.setChecked(True)
+        self.expressionEdit.setReadOnly(False)
+
+        for spin in self.exponentSpins:
+            spin.setReadOnly(True)
+
+        self.expressionEdit.setText(
+            self.originalExpression
+        )
+
+        self._updating = False
+
+        self.currentValue = self.originalValue
+        self._setSignature(self.originalSignature)
+        self._showSuccess()
+
+    def accept(self):
+        expression = self.expressionEdit.text().strip()
+
+        try:
+            quantity, value, unit, signature = self._evaluateExpression(expression)
+        except Exception as exc:
+            self._showError(str(exc))
+            return
+
+        try:
+            setattr(self.obj, self.propertyName, unit)
+            setattr(self.obj, self.propertyName, expression)
+        except Exception as exc:
+            self._showError(str(exc))
+            return
+
+        super().accept()
+####################################################################################
+# Container class for dd objects
+# If this is used you lose compatibility for sharing files with users who
+# do not have DynamicData workbench installed
+#
+# It addresses a bug in the App::PropertyQuantity property class in FreeCAD
+# where custom unit types are not saved to disk.  Such properties will revert back
+# to default float types when the files containing them are restored.  This class
+# works around that issue by creating a string property to save the values for all
+# properties of this type.  Dynamic Data manages this string's value during normal
+# operation, and then when the document is restoring from disk Dynamic Data steps in
+# and restores the custom units.
+
+class Container:
+
+    def __init__(self, obj):
+        obj.Proxy = self
+        self.updating = False
+        self.quantity_dictionary = {}
+        self.dictionary_version = None
+
+    def createQuantityString(self, fp, prop):
+        """Create/update the JSON property used to serialize Quantity properties."""
+
+        if "DynamicDataQuantityData" not in fp.PropertiesList:
+            fp.addProperty(
+                "App::PropertyString",
+                "DynamicDataQuantityData",
+                "Base",
+                "JSON data to hold App::PropertyQuantity data for serialization"
+            )
+
+            pg = FreeCAD.ParamGet(
+                "User parameter:BaseApp/Preferences/Mod/DynamicData"
+            )
+
+            if pg.GetBool("HideQuantityData", False):
+                fp.setEditorMode("DynamicDataQuantityData", 2)
+
+        self.quantity_dictionary["Version"] = version
+        self.quantity_dictionary[prop] = str(getattr(fp, prop))
+
+        self.updating = True
+        try:
+            fp.DynamicDataQuantityData = json.dumps(self.quantity_dictionary)
+        finally:
+            self.updating = False
+
+    def getOutExpr(self, fp, prop):
+        """get the expression set for this property, if any"""
+        #expr will be a list of tuples[(propname, expression)]
+        expressions = fp.ExpressionEngine
+        expr = ""
+        for expression in expressions:
+            if prop == expression[0]:
+                expr = expression[1]
+        return expr
+
+    def onChanged(self, fp, prop):
+        if getattr(self, "updating", False): #ignore signals caused by our own updates
+            return
+
+        if fp.Document.Restoring:
+            return
+
+        #create/update the dictionary if the quantity property changes
+        if fp.getTypeIdOfProperty(prop) == "App::PropertyQuantity":
+            self.createQuantityString(fp, prop)
+
+        #update the quantity property if the dictionary string property is changed
+        if prop == "DynamicDataQuantityData":
+            self.loadQuantityDictionary(fp)
+            self.setPropertiesFromDictionary(fp)
+
+    def setPropertiesFromDictionary(self, fp):
+        """quantity_dictionary already updated when this is called"""
+        props_to_be_removed = []
+        for k,v in self.quantity_dictionary.items():
+
+            if k == "Version":
+                self.dictionary_version = v
+                continue
+
+            if not hasattr(fp, k):
+                #user might have deleted that property or renamed it
+                props_to_be_removed.append(k)
+                continue
+
+            if fp.getTypeIdOfProperty(k) != "App::PropertyQuantity":
+                props_to_be_removed.append(k)
+                continue
+
+            try:
+                quantity = FreeCAD.Units.Quantity(v)
+
+                self.updating = True
+                try:
+                    setattr(fp, k, quantity.Unit)
+                    setattr(fp, k, v)
+                finally:
+                    self.updating = False
+
+            except Exception as exc:
+                FreeCAD.Console.PrintCritical(f"DynamicData: Could not restore App::PropertyQuantity {k} in {fp.Document} during document restore: {exc}")
+
+        for p in props_to_be_removed:
+            del self.quantity_dictionary[p]
+
+        if props_to_be_removed:
+            self.updating = True
+            try:
+                fp.DynamicDataQuantityData = json.dumps(self.quantity_dictionary)
+            finally:
+                self.updating = False
+
+    def loadQuantityDictionary(self, fp):
+        """Update the dictionary from the JSON data."""
+
+        self.quantity_dictionary = {}
+
+        if hasattr(fp, "DynamicDataQuantityData"):
+            try:
+                data = json.loads(fp.DynamicDataQuantityData)
+
+                if not isinstance(data, dict):
+                    raise ValueError("DynamicData: loadQuantityDictionary() -> Expected a JSON dictionary")
+
+                if not all(
+                    isinstance(k, str) and bool(isinstance(v, str) or isinstance(v, float))
+                    for k, v in data.items()
+                ):
+                    raise ValueError("DynamicData:loadQuantityDictionary(): Invalid Quantity data entries")
+
+                self.quantity_dictionary = data
+
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                FreeCAD.Console.PrintCritical(
+                    f"DynamicData: Invalid Quantity serialization data: {fp.DynamicDataQuantityData} -> {exc}\n"
+                )
+
+    def onDocumentRestored(self, fp):
+        """callback for when the document is reloaded, so we can fix the bug in FreeCAD
+        where Quantity properties with non-float units always get restored to float types
+        strategy: store the data as json in a special string property called DynamicDataQuantityData
+        dictionary will contain key/value pairs in form of propertyName / string representation
+        example: "MyQuantityProperty":"5 km / h"
+
+        """
+
+        self.updating = False
+        self.loadQuantityDictionary(fp)
+        self.setPropertiesFromDictionary(fp)
+
+
+    def execute(self, fp):
+        pass
+
+
+# if __name__ == "__main__":
+#     doc = FreeCAD.ActiveDocument if FreeCAD.ActiveDocument else FreeCAD.newDocument()
+#     obj = doc.addObject("App::FeaturePython", "Container")
+#     Container(obj)
+#     obj.Proxy.__module__ = "Container"
+#     obj.ViewObject.Proxy = 0
+#     doc.recompute()
+
+#Container view provider class
+from pivy import coin
+class ContainerVP:
+
+    def __init__(self, obj):
+        '''Set this object to the proxy object of the actual view provider'''
+        obj.Proxy = self
+
+    def doubleClicked(self,vobj):
+        pass
+
+    def attach(self,vobj):
+        self.Object = vobj.Object
+        self.standard = coin.SoGroup()
+        vobj.addDisplayMode(self.standard,"Standard")
+
+    def onDelete(self, vobj, subelements):
+        return True
+
+    def setupContextMenu(self, vobj, menu):
+        pass
+
+    def updateData(self, fp, prop):
+        '''If a property of the handled feature has changed we have the chance to handle this here'''
+        pass
+
+    def getDisplayModes(self,obj):
+        '''Return a list of display modes.'''
+        modes=["Standard"]
+        return modes
+
+    def claimChildren(self):
+        return[]
+
+    def getDefaultDisplayMode(self):
+        '''Return the name of the default display mode. It must be defined in getDisplayModes.'''
+        return "Standard"
+
+    def setDisplayMode(self, mode):
+        '''Map the display mode defined in attach with those defined in getDisplayModes.\
+                Since they have the same names nothing needs to be done. This method is optional'''
+        return mode
+
+    def onChanged(self, vp, prop):
+        '''Here we can do something when a single property got changed'''
+        #FreeCAD.Console.PrintMessage("Change property: " + str(prop) + "\n")
+        pass
+
+    def getIcon(self):
+        '''Return the icon in XPM format which will appear in the tree view. This method is\
+                optional and if not defined a default icon is shown.'''
+        iconNormal = """
+/* XPM */
+static const char *_c9f684adfc8d9af574971aa3d42f904b2c1dba77755bfb774bc748efcf4ae78[] = {
+/* columns rows colors chars-per-pixel */
+"64 64 113 2 ",
+"   c black",
+".  c #180000",
+"X  c #1D0000",
+"o  c #151500",
+"O  c #1F1F00",
+"+  c #000015",
+"@  c #000018",
+"#  c #00001D",
+"$  c #001818",
+"%  c #001F1F",
+"&  c #270000",
+"*  c #2B0000",
+"=  c #2F0000",
+"-  c #390000",
+";  c #391D00",
+":  c #3D1F00",
+">  c #2B2B00",
+",  c #39391D",
+"<  c #3D3D1F",
+"1  c #00002B",
+"2  c #00182F",
+"3  c #18182F",
+"4  c #000039",
+"5  c #1D1D39",
+"6  c #1F1F3D",
+"7  c #550000",
+"8  c #561D00",
+"9  c #5F2F18",
+"0  c #733900",
+"q  c #552B2B",
+"w  c #6A4015",
+"e  c #764718",
+"r  c #735639",
+"t  c #7B5C3D",
+"y  c #000055",
+"u  c #002B55",
+"i  c #002F5F",
+"p  c #182F5F",
+"a  c #2B2B55",
+"s  c #003973",
+"d  c #2F4747",
+"f  c #2F475F",
+"g  c #2A556A",
+"h  c #47475F",
+"j  c #737356",
+"k  c #76765F",
+"l  c #7F6A6A",
+"z  c gray50",
+"x  c #802B00",
+"c  c #8F561D",
+"v  c #AA5500",
+"b  c #80552B",
+"n  c #8E5F2F",
+"m  c #AA552B",
+"M  c #AC7339",
+"N  c #8E7647",
+"B  c #8F7356",
+"V  c #8E765F",
+"C  c #997B5C",
+"Z  c #D4802B",
+"A  c #8E8E5F",
+"S  c #AA8055",
+"D  c #AC8F56",
+"F  c #8E8E76",
+"G  c #919179",
+"H  c #AC8F73",
+"J  c #ACAC73",
+"K  c #D4AA55",
+"L  c #FDA954",
+"P  c #EBC476",
+"I  c #1D568F",
+"U  c #39738F",
+"Y  c #0055AA",
+"T  c #2B55AA",
+"R  c #3973AC",
+"E  c #5F768E",
+"W  c #76768E",
+"Q  c #558080",
+"!  c #738F8F",
+"~  c #768E8E",
+"^  c #5580AA",
+"/  c #568FAC",
+"(  c #73ACAC",
+")  c #2B80D4",
+"_  c #55AAD4",
+"`  c #55AAFF",
+"'  c #8E8E8E",
+"]  c #909090",
+"[  c #AAAA80",
+"{  c #ACAC8F",
+"}  c #B8B899",
+"|  c #8080AA",
+" . c #ACACAC",
+".. c #B7B7B7",
+"X. c gray72",
+"o. c #FFD480",
+"O. c #EBC49D",
+"+. c #D4D4AA",
+"@. c #FFD4AA",
+"#. c #FFFFAA",
+"$. c #80AAD4",
+"%. c #AAD4D4",
+"&. c #80D4FF",
+"*. c #AAD4FF",
+"=. c #AAFFFF",
+"-. c #C6C6C6",
+";. c #C8C8C8",
+":. c #FFD4D4",
+">. c #FFFFD4",
+",. c #D4D4FF",
+"<. c #D4FFFF",
+"1. c gray92",
+"2. c white",
+/* pixels */
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.z z z ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' z z z 2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.z z z ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' z z z 2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.z z z ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' z z z 2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.z z z ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' ' z z z 2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' ] ] ] ] ] ] ] ' ' ' ' ;.;.;.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' ] ] ] ] ] ] ] ' ' ' ' ;.;.;.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' ] ] ] ] ] ] ] ' ' ' ' ;.;.;.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' ] ] ] ] ] ] ] ' ' ' ' ;.;.;.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' ......................1.1.1.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' ......................1.1.1.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' ......................1.1.1.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' ......................1.1.1.2.2.2.2.",
+"2.2.2.2.;.;.;.' ' ' ' ] ] ] ] ] ] ] ' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.;.;.;.' ' ' ' ] ] ] ] ] ] ] ' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.;.;.;.' ' ' ' ] ] ] ] ] ] ] ' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.;.;.;.' ' ' ' ] ] ] ] ] ] ] ' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.1.1.1.......................' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.1.1.1.......................' ' '  . . . . . . . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.1.1.1.......................                s  . . . . . . . . . . . . . . . .' ' ' G 9               Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.1.1.1.....................L 9               s  . . . . . . . . . . . . . . . .' ' ' L                 Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.1.1.1.....................L                 s  . . . . . . . . . . . . . . . .' ' ' L                 Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.1.1.1.....................L                 s  . . . . . . . . . . . . . . . .' ' ' L 9               Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.1.1.1.......................9               s  . . . . . . . . . . . . . . . .' ' ' '                 Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.1.1.1.......................' ' ' D X       s  . . . . . . . . . . . . . . . .' ' ' ' ' ' ' o.X       Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.-.-.-.' ] ] ] ] ] ] ] ] ] ] ' ' ' D X       s  . . . . . . . . . . . . . . . .' ' ' ] ' ' ' o.X       Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.-.-.-.' ] ] ] ] ] ] ] ] ] ] ' ' ' D X       s  . . . . . . . . . . . . . . . .' ' ' ] ' ' ' o.X       Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.-.-.-.' ] ] ] ] ] ] ] ] ] ] ' ' ' D X       s  . . . . . . . . . . . . . . . .' ' ' ] ' ' ' o.X       Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.-.-.-.' ] ] ] ] ] ] ] ] ] ] ' ' ' D X       s  . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.o.        Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.' ' ' D         s  . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.o.        Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.' ' ' D         s  . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.o.        Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.' ' ' D         s  . . . . . . . . . . . . . . . .' ' ' >.2.2.2.o.        Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.' ' ' D X       s  . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.o.*       Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.-.-.-.' ' ' ' ] ' ' ' ' ] ] ' ' ' D X       s  . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.o.*       Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.-.-.-.' ' ' ' ] ' ' ' ' ] ] ' ' ' D X       s  . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.o.*       Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.-.-.-.' ' ' ' ] ] ] ' ' ] ] ' ' ' D X       s  . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.o.*       Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.-.-.-.' ' ' ' ] ] ] ] ' ] ] ' ' ' D X       s  . . . . . . . . . . . . . . . .' ' ' 2.2.2.2.o.*       Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.1.1.1.X.X.X.C < O       % 6 h ~ ' D X       s  . . . . . . . . . . . .B , O       $ a | <.2.o.*       Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.1.1.1.} t X                     3 j X       s  . . . . . . . . .{ r X                     a [ *       Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.1.1.O.:                                     s  . . . . . . . .H ;                                     Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.1.P &                                       s  . . . . . . .D X                                       Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.#.7           a %.2.2.2.+.b                 s  . . . . . .J -           5 !  .' ' k b                 Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.v         1 _ 2.2.2.2.2.2.2.V =             s  . . . . . .0         # U  . . .' ' ' 2.@.7             Y 2.2.2.2.2.2.2.2.",
+"2.2.2.L         1 &.2.2.2.2.2.2.2.2.' A =           s  . . . . .M         # /  . . . .' ' ' 2.2.#.7           Y 2.2.2.2.2.2.2.2.",
+"2.2.2.v         ) 2.2.2.2.2.2.2.2.2.' ' n           s  . . . . .0         I  . . . . .' ' ' 2.2.2.L           Y 2.2.2.2.2.2.2.2.",
+"2.2.#.7       y =.2.2.2.2.2.2.2.2.2.' ' F 8         s  . . . .J -       4 (  . . . . .' ' ' 2.2.2.>.x         Y 2.2.2.2.2.2.2.2.",
+"2.2.L         Y 2.2.2.2.2.2.2.2.2.2.' ' ' c         s  . . . .M         s  . . . . . .' ' ' 2.2.2.2.Z         Y 2.2.2.2.2.2.2.2.",
+"2.2.L         ) 2.2.2.2.2.2.2.2.2.2.' ' ' M         s  . . . .M         I  . . . . . .' ' ' 2.2.2.2.L         Y 2.2.2.2.2.2.2.2.",
+"2.2.L         ` 2.2.2.2.2.2.2.2.2.2.' ' ' D X       s  . . . .M         R  . . . . . .' ' ' 2.2.2.2.o.*       Y 2.2.2.2.2.2.2.2.",
+"2.2.L         ) 2.2.2.2.2.2.2.2.2.2.' ' ' M         s  . . . .M         I  . . . . . .' ' ' 2.2.2.2.L         Y 2.2.2.2.2.2.2.2.",
+"2.2.o.*       Y 2.2.2.2.2.2.2.2.2.2.' ' ' c         s  . . . .D X       s  . . . . . .' ' ' 2.2.2.2.Z         Y 2.2.2.2.2.2.2.2.",
+"2.2.#.7       y =.2.2.2.2.2.2.2.2.2.' ' F 8         s  . . . .J -       4 (  . . . . .' ' ' 2.2.2.>.x         Y 2.2.2.2.2.2.2.2.",
+"2.2.2.v         Y 2.2.2.2.2.2.2.2.2.' ' e           s  . . . . .0         s  . . . . .' ' ' 2.2.2.Z           Y 2.2.2.2.2.2.2.2.",
+"2.2.2.o.*         T <.2.2.2.2.2.2.2.z w             i ' ' ' ' ' N .         p ~ ' ' ' z z z 2.2.Z             Y 2.2.2.2.2.2.2.2.",
+"2.2.2.2.Z           1 ^ ,.2.2.2.:.K o                     2 E ' ' e           @ f W ' z z l K >                     u *.2.2.2.2.",
+"2.2.2.2.2.m                               d .               i ' ' ' 9                               Q *               Y 2.2.2.2.",
+"2.2.2.2.2.2.Z                         + g N .               i ' ' ' ' e                         1 _ o.*               Y 2.2.2.2.",
+"2.2.2.2.2.2.2.@.q                   u &.2.o.*             u *.2.2.2.2.2.@.q                   u &.2.o.*             u *.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.:.S q *       a $.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.:.S q *       a $.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.",
+"2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2."
+};"""
+
+        return iconNormal
+
+    def __getstate__(self):
+        '''When saving the document this object gets stored using Python's json module.\
+                Since we have some un-serializable parts here -- the Coin stuff -- we must define this method\
+                to return a tuple of all serializable objects or None.'''
+        return None
+
+    def __setstate__(self,state):
+        '''When restoring the serialized object from document we have the chance to set some internals here.\
+                Since no data were serialized nothing needs to be done here.'''
+        return None
+
+
+
+####################################################################################
 # dialog for adding new property
 
 class EvalError(Exception):
@@ -1154,6 +2151,8 @@ class MultiTextInput(QtGui.QDialog):
             "PlacementLink": "ObjectNameOrLabel",
             "Position": "create(<<vector>>;10;20;30)",
             "Matrix": "((1;0;0;0),(0;1;0;0),(0;0;1;0),(0;0;0;1))",
+            "Quantity": "1 km/h or 9.81 m/s^2 or 1 psi or 360/5 deg",
+            "QuantityConstraint": "Not well supported as of v27.1.0, suggest use Quantity",
             "Path": "c:/users/username/documents",
             "LinkList": "[Obj1,Obj2,Obj3]",
             "Placement": "create(<<placement>>; create(<<vector>>;10;20;30); create(<<rotation>>; create(<<vector>>;1;0;0);45))",
@@ -1162,8 +2161,6 @@ class MultiTextInput(QtGui.QDialog):
             "StringList": "[a;b;c]",
             "Temperature": "0.00 K",
             "Precision": "1e-7",
-
-
 
         }
         if current.text() in defaults.keys():
@@ -1187,26 +2184,43 @@ class MultiTextInput(QtGui.QDialog):
                 self.label4.setText(val)
                 self.label4.setStyleSheet("color:black;")
             return
-        elif self.Current == "LinkSubList":
+
+        elif self.Current in [
+            "LinkSubList",
+            "LinkSubListChild",
+            "LinkSubListGlobal",
+            "LinkSubListHidden",
+            "XLinkSubList",
+            "XLinkSubListChild",
+            "XLinkSubListGlobal",
+            "XLinkSubListHidden"
+        ]:
             try:
-                txt = self.cmd.getLinkSubList(val)
+                txt = self.cmd.getLinkSubList(val, self.obj.Document, "X" in self.Current)
                 self.label4.setText(f"{txt}")
                 self.label4.setStyleSheet("color:black;")
             except EvalError as ev:
                 self.label4.setText(ev.message)
                 self.label4.setStyleSheet("color:red;")
             return
-        elif self.Current == "LinkList" or self.Current == "LinkListGlobal" or self.Current == "LinkListChild":
+        elif self.Current in ["XLinkList",
+                              "LinkList",
+                              "LinkListGlobal",
+                              "LinkListChild"]:
             try:
-                txt = self.cmd.getLinkList(val)
+                txt = self.cmd.getLinkList(val, self.obj.Document, "X" in self.Current)
                 self.label4.setText(f"{txt}")
                 self.label4.setStyleSheet("color:black;")
             except EvalError as ev:
                 self.label4.setText(ev.message)
                 self.label4.setStyleSheet("color:red;")
             return
-        elif self.Current == "Link" or self.Current == "LinkChild" or self.Current == "LinkGlobal":
-            txt = self.cmd.getLink(val)
+        elif self.Current in ["XLink",
+                              "Link",
+                              "LinkChild",
+                              "LinkGlobal",
+                              "PlacementLink"]:
+            txt = self.cmd.getLink(val, self.obj.Document, "X" in self.Current)
             self.label4.setText(f"{txt}")
             self.label4.setStyleSheet("color:black;")
             return
@@ -1385,32 +2399,95 @@ class DynamicDataAddPropertyCommandClass(DynamicDataBaseCommandClass):
         self.obj.addProperty(f"App::Property{item}", self.propertyName, self.groupName, self.tooltip)
         doc.commitTransaction()
         doc.openTransaction("DynamicData: Set property value")
-        if item == "Link" or item == "LinkChild" or item == "LinkGlobal" or item == "PlacementLink":
+
+        if item in ["Link",
+                    "LinkChild",
+                    "LinkGlobal",
+                    "PlacementLink",
+                    "XLink",
+                    "XLinkSub",]:
             if self.value:
-                link = self.getObjectByNameOrLabel(self.value)
+                #link = self.getObjectByNameOrLabel(self.value, doc)
+                link = self.getLink(self.value, doc, "X" in item)
                 if link:
                     setattr(self.obj, self.propertyName, link)
-        elif item in ["LinkList","LinkListChild","LinkListGlobal"]:
+        elif item in ["LinkList","LinkListChild","LinkListGlobal","XLinkList"]:
             if self.value:
-                links = self.getLinkList(self.value)
+                links = self.getLinkList(self.value, doc, "X" in item)
                 if links:
                     setattr(self.obj, self.propertyName, links)
         elif item == "StringList" and self.value:
             val = self.value[1:-1] #strip the [] brackets
             vals = val.split(",") if "," in val else val.split(";") if ";" in val else ast.literal_eval(self.value)
             setattr(self.obj, self.propertyName, vals)
-        elif item == "LinkSubList" and self.value:
-            links = self.getLinkSubList(self.value)
+        elif item in ["LinkSubList",
+                      "LinkSubListChild",
+                      "LinkSubListGlobal",
+                      "LinkSubListHidden",
+                      "XLinkSubList",
+                    ] and self.value:
+            links = self.getLinkSubList(self.value, doc, "X" in self.Current)
             if links:
                 setattr(self.obj, self.propertyName, links)
         elif item == "Color" and self.value:
             val = self.getColor(f"{self.value}")
             setattr(self.obj, self.propertyName, val)
+        # elif item == "QuantityConstraint":
+        #     quantity = App.Units.Quantity("km/h")
+        #     unit = quantity.Unit
+        #     setattr(self.obj, self.propertyName, unit)
+        #     setattr(self.obj, self.propertyName, (1,0,100,0.1))
+        elif item == "Quantity":
+            quantity = App.Units.Quantity(self.value) if self.value != "" \
+                    else App.Units.Quantity(0)
+            unit = quantity.Unit
+            setattr(self.obj, self.propertyName, unit)
+            setattr(self.obj, self.propertyName, self.value)
+            if not self.isDDObject(self.obj):
+                FreeCAD.Console.PrintUserWarning(
+                    "Quantity types should only go in dd objects if you wish "
+                    "to use custom units other than unitless float."
+                )
+            else: #is a dd object, check if we need to add the Container proxy
+                # is it already installed?
+                if obj.Proxy is None:
+                    answer = QtWidgets.QMessageBox.question(
+                        FreeCADGui.getMainWindow(),
+                        "Enable Quantity Support",
+                        "Enable the DynamicData Container class for this dd object?\n\n"
+                        "This enables persistence and restoration of custom "
+                        "PropertyQuantity units, a workaround for a bug in FreeCAD. "
+                        "But when sharing files with "
+                        "users who do not have DynamicData installed they might "
+                        "see error messages when loading files containing dd objects "
+                        "Note also, if the workbench is not installed "
+                        "the users receiving the file will not be able to make use "
+                        "of this feature.  On their machines the property will be a "
+                        "unitless float.\n\n"
+                        "A separate property named DynamicDataQuantityData name will "
+                        "be created if it doesn't already exist.  You can edit that "
+                        "string property to "
+                        "edit the Quantity property's unit and/or value, for example "
+                        "you could change 5 km to 3m / s.  If you do this without "
+                        "adding support with the Container class when opening the file "
+                        "with the property that formerly was 25 m^2 will now be a unitless "
+                        "float with value 25.0."
+                        ,
+                        QtWidgets.QMessageBox.StandardButton.Yes |
+                        QtWidgets.QMessageBox.StandardButton.No,
+                        QtWidgets.QMessageBox.StandardButton.Yes
+                    )
+
+                    if answer == QtWidgets.QMessageBox.StandardButton.Yes:
+                        self.toggleContainerClass(self.obj, True)
+                        self.obj.Proxy.createQuantityString(self.obj, self.propertyName)
+
         elif isinstance(self.value, str):
             if self.value.startswith("="):
                 self.obj.setExpression(self.propertyName, self.value[1:])
             elif self.value:
                 setattr(self.obj, self.propertyName, self.value)
+
         elif self.value:
             try:
                 setattr(self.obj, self.propertyName, self.value)
@@ -1422,45 +2499,140 @@ class DynamicDataAddPropertyCommandClass(DynamicDataBaseCommandClass):
         dlg.deleteLater()
         return
 
-    def getLinkSubList(self, userstring):
-        """userstring will be in form
-        [(ObjectNameOrLabel,(Sub1,Sub2,Sub3...),(Object2NameOrLabel,(Face1,Vertex2,...))]
-        this converts to the list of tuples needed for setting a LinkSubList property"""
-        if not userstring:
-            return []
-        cleaned = re.sub(r'(\w+)', r'"\1"', userstring)
-        try:
-            names = ast.literal_eval(cleaned)
-        except:
-            raise EvalError(f"cannot evaluate {userstring}")
-        links = [self.getObjectByNameOrLabel(name[0]) if self.getObjectByNameOrLabel(name[0]) else None for name in names ]
-        links2 = []
-        for idx,link in enumerate(links):
-            links2.append((links[idx],names[1]))
-        return links2
+    def getLinkSubList(self, userstring, doc, allow_crossdocument=False):
+        """Converts LinkSubList or XLinkSubList input into a list of
+        (DocumentObject, subelement_tuple) pairs.
 
-    def getLinkList(self, userstring):
-        """userstring will be in the form:
-        [ObjectNameOrLabel,Object2NameOrLabel,...]
-        this converts to [<Part::Feature>,<Part::Feature>]"""
+        Accepts unquoted strings such as:
+        [(Sphere,(Vertex1,Face1)),(container_test#Cube,(Face1))]
+        """
+
         if not userstring:
             return []
-        cleaned = re.sub(r'(\w+)', r'"\1"', userstring)
-        try:
-            names = ast.literal_eval(cleaned)
-        except:
-            raise EvalError(f"cannot evaluate {userstring}")
-        links = [self.getObjectByNameOrLabel(name) if self.getObjectByNameOrLabel(name) else None for name in names]
+
+        if isinstance(userstring, str):
+            try:
+                cleaned = re.sub(
+                    r'(?<![\w"#])([\w#]+)(?![\w"])',
+                    r'"\1"',
+                    userstring
+                )
+
+                names = ast.literal_eval(cleaned)
+                FreeCAD.Console.PrintMessage(f"names = {names}\n")
+            except Exception as exc:
+                FreeCAD.Console.PrintCritical(
+                    f"LinkSubList parsing error: {type(exc).__name__}: {exc}\n"
+                )
+                raise EvalError(f"cannot evaluate {userstring}")
+
+
+        else:
+            names = userstring
+
+        links = []
+
+        for name, subelements in names:
+            if isinstance(name, str) and "#" in name:
+                docname, objname = name.split("#", 1)
+                target_doc = FreeCAD.getDocument(docname)
+
+                if target_doc is None:
+                    raise EvalError(f"Document not found: {docname}")
+
+                if target_doc != doc and not allow_crossdocument:
+                    raise EvalError(
+                        "Property does not support cross-document linking; "
+                        "see the XLinkSubList family of property types."
+                    )
+            else:
+                target_doc = doc
+                objname = name
+
+            link = self.getObjectByNameOrLabel(objname, target_doc)
+
+            if link is None:
+                raise EvalError(f"Object not found: {name}")
+
+            if isinstance(subelements, str):
+                subelements = (subelements,)
+
+            links.append((link, subelements))
+
         return links
 
-    def getLink(self, userstring):
+    def getLinkList(self, userstring, doc, allow_crossdocument=False):
+
+        """Converts LinkList or XLinkList input into a list of DocumentObjects.
+
+        Accepts unquoted strings such as:
+        [Sphere,Cube]
+        [Sphere,container_test2#Cube]
+        """
+
+        if not userstring:
+            return []
+
+        if isinstance(userstring, str):
+            try:
+                cleaned = re.sub(
+                    r'(?<![\w"#])([\w#]+)(?![\w"])',
+                    r'"\1"',
+                    userstring
+                )
+                names = ast.literal_eval(cleaned)
+
+            except Exception:
+                raise EvalError(f"cannot evaluate {userstring}")
+
+        else:
+            names = userstring
+
+        links = []
+
+        for name in names:
+
+            if isinstance(name, str) and "#" in name:
+
+                docname, objname = name.split("#", 1)
+                target_doc = FreeCAD.getDocument(docname)
+
+                if target_doc is None:
+                    raise EvalError(f"Document not found: {docname}")
+
+                if target_doc != doc and not allow_crossdocument:
+                    raise EvalError(
+                        "Property does not support cross-document linking; "
+                        "see XLinkList."
+                    )
+
+            else:
+                target_doc = doc
+                objname = name
+
+            link = self.getObjectByNameOrLabel(objname, target_doc)
+
+            if link is None:
+                raise EvalError(f"Object not found: {name}")
+
+            links.append(link)
+
+        return links
+
+    def getLink(self, userstring, doc, allow_crossdocument = False):
         """userstring will be of the form ObjectNameOrLabel"""
-        link = self.getObjectByNameOrLabel(userstring)
+        if allow_crossdocument and "#" in userstring:
+            docname, objname = userstring.split("#", 1)
+            target_doc = FreeCAD.getDocument(docname)
+            link = self.getObjectByNameOrLabel(objname, target_doc)
+            return link
+        elif not allow_crossdocument and "#" in userstring:
+            raise EvalError("Cross document linking not allowed for this property type.")
+        link = self.getObjectByNameOrLabel(userstring, doc)
         return link
 
-    def getObjectByNameOrLabel(self, nameOrLabel):
+    def getObjectByNameOrLabel(self, nameOrLabel, doc):
         """returns None if object is not found"""
-        doc = self.obj.Document
         retval = doc.getObject(nameOrLabel)
         if retval:
             return retval
@@ -1641,16 +2813,6 @@ class DynamicDataRenamePropertyCommandClass(DynamicDataBaseCommandClass):
             FreeCAD.Console.PrintError(f"{obj.Label} has no dynamic properties to rename\n")
             return None
 
-    def getOutExpr(self, obj, prop):
-        """get the expression set for this property, if any"""
-        #expr will be a list of tuples[(propname, expression)]
-        expressions = obj.ExpressionEngine
-        expr = ""
-        for expression in expressions:
-            if prop == expression[0]:
-                expr = expression[1]
-        return expr
-
     def getNewPropertyName(self, obj, prop):
         """get from user new name for this property, ensure no conflict"""
         already = [p for p in obj.PropertiesList] #already have these property names
@@ -1687,10 +2849,13 @@ class DynamicDataRenamePropertyCommandClass(DynamicDataBaseCommandClass):
 
         inExprs = self.getInExprs(self.obj, prop)
         typeId = self.obj.getTypeIdOfProperty(prop)
+
         docu = self.obj.getDocumentationOfProperty(prop)
         group = self.obj.getGroupOfProperty(prop)
         doc.openTransaction(f"Rename {prop}")
         self.obj.addProperty(typeId, newName, group, docu)
+        if typeId == "App::PropertyQuantity":
+            setattr(self.obj, newName, getattr(self.obj, prop).Unit)
         if outExpr:
             self.obj.setExpression(newName, outExpr)
         else:
@@ -1725,7 +2890,7 @@ class DynamicDataRenamePropertyCommandClass(DynamicDataBaseCommandClass):
 
 # Retype a custom dynamic property
 
-class DynamicDataRetyePropertyCommandClass(DynamicDataBaseCommandClass):
+class DynamicDataRetypePropertyCommandClass(DynamicDataBaseCommandClass):
     """Retype Property Command"""
     def __init__(self):
         self.obj = None
@@ -1780,10 +2945,14 @@ Select new type for {prop}:<br/> </span>
         docu = self.obj.getDocumentationOfProperty(prop)
         group = self.obj.getGroupOfProperty(prop)
         val = getattr(self.obj, prop)
-
+        unit = None
+        if newType == "App::PropertyQuantity":
+            unit = getattr(self.obj, prop).Unit
         self.obj.removeProperty(prop)
         self.obj.addProperty(newType, prop, group, docu)
         try:
+            if unit:
+                setattr(self.obj, prop, unit)
             setattr(self.obj, prop, val)
         except:
             FreeCAD.Console.PrintError(f"""
@@ -1814,6 +2983,74 @@ this type. You will need to set the value manually.\n""")
 
 #Gui.addCommand("DynamicDataRetypeProperty", DynamicDataRetypePropertyCommandClass())
 ########################################################################################
+
+# Edit a custom dynamic Quantity property
+
+class DynamicDataEditQuantityPropertyCommandClass(DynamicDataBaseCommandClass):
+    """Edit Quantity Property Command"""
+    def __init__(self):
+        self.obj = None
+
+    def GetResources(self):
+        return {'Pixmap'  : os.path.join(iconPath , 'EditQuantity.svg'),
+                'MenuText': "Edit &Quantity Property",
+                'Accel'   : "Ctrl+Shift+D,Q",
+                'ToolTip' : "Allows to change unit type of dynamic Quantity property"}
+
+    # takes a list of property name strings and return only those that are of type
+    # App::PropertyQuantity
+    def filterForQuality(self, obj):
+        props = self.getDynamicProperties(obj)
+        quality_props = [p for p in props if obj.getTypeIdOfProperty(p) == "App::PropertyQuantity"]
+        return quality_props
+
+    def getProperty(self, obj):
+        props = self.filterForQuality(obj) #returns only Quality properties
+        if props:
+            items = props
+            if len(items) == 1:
+                return items[0]
+            item, ok = QtGui.QInputDialog.getItem(FreeCADGui.getMainWindow(), "Edit Quantity", "Select Quantity property to edit:", items, editable=False)
+            if not ok:
+                return []
+            return item
+        else:
+            FreeCAD.Console.PrintError(f"{obj.Label} has no dynamic Quality properties to edit\n")
+            return None
+
+    def Activated(self):
+        doc = self.obj.Document
+        prop = self.getProperty(self.obj) #string name of property
+        if not prop:
+            return
+        dialog = QuantityPropertyEditor(self.obj, prop, self, Gui.getMainWindow())
+        dialog.exec()
+
+        if self.obj in FreeCADGui.Selection.getSelection():
+            FreeCADGui.Selection.removeSelection(self.obj)
+            FreeCADGui.Selection.addSelection(self.obj)
+        doc.recompute()
+        return
+
+    def IsActive(self):
+        if not FreeCAD.ActiveDocument:
+            return False
+        selection = Gui.Selection.getSelection()
+        if len(selection) == 1 and self.filterForQuality(selection[0]):
+            self.obj = selection[0]
+            return True
+        #where nothing is selected and there is only one dd object, use that object
+        if len(selection) == 0:
+            dds = [obj for obj in FreeCAD.ActiveDocument.Objects if hasattr(obj,"DynamicData")]
+            if len(dds) == 1:
+                self.obj = dds[0]
+                if self.filterForQuality(self.obj):
+                    return True
+        return False
+
+#Gui.addCommand("DynamicDataEditQuantityProperty", DynamicDataEditQuantityPropertyCommandClass())
+########################################################################################
+
 # Set the tooltip of a dynamic property
 
 class DynamicDataSetTooltipCommandClass(DynamicDataBaseCommandClass):
@@ -2728,6 +3965,10 @@ Break expression binding for selected property of {self.obj1.Label}""")
                return None
             try:
                 self.obj1.addProperty(self.Obj2Type, propName, self.Obj2Group, self.Obj2Tip)
+                typeId = self.obj2.getTypeIdOfProperty(self.Obj2PropName)
+                if typeId == "App::PropertyQuantity":
+                    unit = getattr(self.obj2, self.Obj2PropName).Unit
+                    setattr(self.obj1, propName, unit)
             except:
                 FreeCAD.Console.PrintError(f"DynamicData: Error adding {propName} to {self.obj1.Label}")
                 return False
@@ -2756,6 +3997,10 @@ Break expression binding for selected property of {self.obj1.Label}""")
 
             try:
                 self.obj2.addProperty(self.Obj1Type, propName, self.Obj1Group, self.Obj1Tip)
+                typeId = self.obj1.getTypeIdOfProperty(self.Obj1PropName)
+                if typeId == "App::PropertyQuantity":
+                    unit = getattr(self.obj1, self.Obj1PropName).Unit
+                    setattr(self.obj2, propName, unit)
             except:
                 FreeCAD.Console.PrintError(f"DynamicData: Error adding {propName} to {self.obj2.Label}")
                 return False
@@ -2782,6 +4027,12 @@ Break expression binding for selected property of {self.obj1.Label}""")
 DynamicData: Type mismatch: {self.obj2.Label}.{self.Obj2PropName} is type {self.Obj2Type}
 while {self.obj1.Label}.{self.Obj1PropName} is type {self.Obj1Type}""")
                 return False
+
+            #check for PropertyQuantity types, which need special handling
+            if self.Obj1Type == "App::PropertyQuantity":
+                unit = getattr(self.obj2, self.Obj2PropName).Unit
+                setattr(self.obj1, self.Obj1PropName, unit) #we'll set value later
+
             #now check to see if the property is bound by an expression already
             if self.Obj1Expression:
                 FreeCAD.Console.PrintWarning(f"""
@@ -2813,6 +4064,12 @@ DynamicData warning: {self.obj1.Label}.{self.Obj1PropName} was bound by an expre
 DynamicData: Type mismatch: {self.obj2.Label}.{self.Obj2PropName} is type {self.Obj2Type}
 while {self.obj1.Label}.{self.Obj1PropName} is type {self.Obj1Type}""")
                 return False
+
+            #check for PropertyQuantity types, which need special handling
+            if self.Obj1Type == "App::PropertyQuantity":
+                unit = getattr(self.obj1, self.Obj1PropName).Unit
+                setattr(self.obj2, self.Obj2PropName, unit) #we'll set value later
+
             #now check to see if the property is bound by an expression already
             if self.Obj2Expression:
                 FreeCAD.Console.PrintWarning(f"""
@@ -3021,11 +4278,13 @@ which cannot be bound by expression.\n""")
 class DynamicDataCommands:
     def GetCommands(self):
 
-        return tuple(["DynamicDataCreateObject", "DynamicDataAddProperty",
+        return tuple(["DynamicDataCreateObject", "DynamicDataToggleContainerClass",
+                    "DynamicDataAddProperty",
                     "DynamicDataEditEnumeration", "DynamicDataCreateConfiguration",
                     "DynamicDataRemoveProperty", "DynamicDataImportNamedConstraints",
                     "DynamicDataImportAliases","DynamicDataCopyProperty",
                     "DynamicDataRenameProperty","DynamicDataSetTooltip",
+                    "DynamicDataEditQuantityProperty",
                     "DynamicDataRetypeProperty",
                     "DynamicDataMoveToNewGroup","DynamicDataSettings"]) # a tuple of command names that you want to group
 
@@ -3043,6 +4302,7 @@ class DynamicDataCommands:
 
 
 Gui.addCommand("DynamicDataCreateObject", DynamicDataCreateObjectCommandClass())
+Gui.addCommand("DynamicDataToggleContainerClass", DynamicDataToggleContainerClassCommandClass())
 Gui.addCommand("DynamicDataAddProperty", DynamicDataAddPropertyCommandClass())
 Gui.addCommand("DynamicDataRemoveProperty", DynamicDataRemovePropertyCommandClass())
 Gui.addCommand("DynamicDataEditEnumeration",DynamicDataEditEnumerationCommandClass())
@@ -3051,7 +4311,8 @@ Gui.addCommand("DynamicDataMoveToNewGroup", DynamicDataMoveToNewGroupCommandClas
 Gui.addCommand("DynamicDataImportNamedConstraints", DynamicDataImportNamedConstraintsCommandClass())
 Gui.addCommand("DynamicDataImportAliases", DynamicDataImportAliasesCommandClass())
 Gui.addCommand("DynamicDataRenameProperty",DynamicDataRenamePropertyCommandClass())
-Gui.addCommand("DynamicDataRetypeProperty", DynamicDataRetyePropertyCommandClass())
+Gui.addCommand("DynamicDataRetypeProperty", DynamicDataRetypePropertyCommandClass())
+Gui.addCommand("DynamicDataEditQuantityProperty", DynamicDataEditQuantityPropertyCommandClass())
 Gui.addCommand("DynamicDataSetTooltip", DynamicDataSetTooltipCommandClass())
 Gui.addCommand("DynamicDataSettings", DynamicDataSettingsCommandClass())
 Gui.addCommand("DynamicDataCopyProperty", DynamicDataCopyPropertyCommandClass())
