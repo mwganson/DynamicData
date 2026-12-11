@@ -25,8 +25,8 @@
 __title__   = "DynamicData"
 __author__  = "Mark Ganson <TheMarkster>"
 __url__     = "https://github.com/mwganson/DynamicData"
-__date__    = "2026.12.05"
-__version__ = "2.79"
+__date__    = "2026.12.10"
+__version__ = "2.80"
 
 version = float(__version__)
 mostRecentTypes=[]
@@ -1693,6 +1693,32 @@ class Container:
             self.loadQuantityDictionary(fp)
             self.setPropertiesFromDictionary(fp)
 
+        tooltip = fp.getDocumentationOfProperty(prop)
+        #looking for all instances of [format:value] where value is optional, whitespace allowed
+        #examples: [km/s:32.5] (32.5 gets replaced if the value changes); [mph:]
+        brackets = re.findall(r'\[\s*[^:\[\]\s][^:\[\]]*:[^\[\]]*\]', tooltip)
+        replacements = []
+        for bracket in brackets:
+            stripped = bracket[1:-1]
+            format,value = stripped.split(":", 1)
+            try:
+                value = FreeCAD.Units.Quantity(getattr(fp, prop)).getValueAs(format).UserString
+                replacements.append(f"[{format}: {value}]")
+            except Exception as exc:
+                FreeCAD.Console.PrintWarning(
+                    f"DynamicData: {fp}, unable to convert property {prop} "
+                    f"using {bracket}: {exc}\n"
+                )
+                replacements.append(f"[{format}: Invalid]")
+
+        for old, new in zip(brackets, replacements):
+            tooltip = tooltip.replace(old, new)
+
+        if replacements:
+            fp.setDocumentationOfProperty(prop, tooltip)
+
+
+
     def setPropertiesFromDictionary(self, fp):
         """quantity_dictionary already updated when this is called"""
         props_to_be_removed = []
@@ -2081,7 +2107,7 @@ class MultiTextInput(QtGui.QDialog):
         self.groupCombo.setEditable(True)
         self.tooltipLabel = QtGui.QLabel("Tooltip: ")
         self.tooltipPrependLabel = QtGui.QLabel("")
-        self.tooltipEdit = QtGui.QLineEdit(self)
+        self.tooltipEdit = QtGui.QPlainTextEdit(self)
 
         layout.addWidget(self.label, 0, 0, 2, 5)
         layout.addWidget(self.objLabelPrefix, 2, 0, 1, 1)
@@ -2389,7 +2415,7 @@ class DynamicDataAddPropertyCommandClass(DynamicDataBaseCommandClass):
         propName = dlg.nameEdit.text()
         self.propertyName = propName if not ";" in propName else propName[:propName.index(";")]
         self.groupName = dlg.groupCombo.currentText()
-        self.tooltip = dlg.tooltipEdit.text()
+        self.tooltip = dlg.tooltipEdit.toPlainText()
         try:
             self.value = self.eval_expr(dlg.valueEdit.text())
         except EvalError as ev:
@@ -3080,7 +3106,7 @@ class DynamicDataSetTooltipCommandClass(DynamicDataBaseCommandClass):
     def getNewTooltip(self, obj, prop):
         """get from user new tooltip for this property"""
         curTip = obj.getDocumentationOfProperty(prop)
-        newTip, ok = QtGui.QInputDialog.getText(FreeCADGui.getMainWindow(), "Set tooltip", f"Enter new tooltip for {prop}:", QtGui.QLineEdit.EchoMode.Normal, curTip)
+        newTip, ok = QtGui.QInputDialog.getMultiLineText(FreeCADGui.getMainWindow(), "Set tooltip", f"Enter new tooltip for {prop}:", curTip)
         if not ok:
             return curTip
         else:

@@ -3,8 +3,8 @@
   <name>DynamicData</name>
   <description>Container object for holding custom properties, alternative to spreadsheet</description>
 
-  <version>2.79</version>
-  <date>2025.12.05</date>
+  <version>2.80</version>
+  <date>2025.12.10</date>
 
   <maintainer email="mwganson@gmail.com">TheMarkster</maintainer>
   <license file="LICENSE">LGPL-2.1-or-later</license>
@@ -17,7 +17,7 @@
       <name>DynamicData</name>
       <classname>DynamicDataWorkbench</classname>
       <description>Container object for holding custom properties, alternative to spreadsheet</description>
-        <version>2.79</version>
+        <version>2.80</version>
       <subdirectory>./</subdirectory>
       <freecadmin>0.18.0</freecadmin>
     </workbench>
