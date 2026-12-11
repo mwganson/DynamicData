@@ -5,13 +5,13 @@ A [FreeCAD](https://freecad.org) workbench for creating and managing custom dyna
 
 ## Installation
 
-Install via the [Addon Manager](https://wiki.freecad.org/Std_AddonMgr) in the Tools menu in FreeCAD version 0.17 and later.
+Install via the [Addon Manager](https://wiki.freecad.org/Std_AddonMgr) in the Tools menu in FreeCAD.
 
 You will also want to install this <a href="https://forum.freecad.org/viewtopic.php?t=31137&start=20#p707826">macro</a>, which allows to add new properties to the dd object while the sketch editor is open.
 
 ## Overview
 
-With this workbench you can create custom FeaturePython objects to serve as containers for custom dynamic properties.  These custom properties can then be used in much the same way as cells in a spreadsheet.  Users can refer to a custom property in a sketcher constraint (or from anywhere the Expression Engine can be accessed) the same way one might refer to a cell in a spreadsheet.  Take note that FCStd files containing these DynamicData dd objects <b>can be shared</b> with other users who do not have the DynamicData workbench installed on their systems and yet will still remain fully functional.
+With this workbench you can create custom FeaturePython objects to serve as containers for custom dynamic properties.  These are similar to VarSets in recent versions of FreeCAD, but they include some additional features.  If the Container class is installed to the dd object (default is to install it on creation), then the dd object will have a nicer looking icon with the "dd" on it; tooltips can have a special format for unit conversion in the tooltip, for example: [in/s:] in the tooltip would be replaced by [in/s: value formatted with that unit], see the section below on setting tooltips for more details; properties of type App::PropertyQuantity will be able to support custom unit types, and those customized units will be persistent from one session to another.  But if the file is shared with another user who does not have DynamicData installed then that user will get error messages on loading the document containing the dd object and the features of the Container class will not be available.  You can remove the container class via the workbench before sharing to keep the user from seeing error messages.
 
 ### Example Video:
 
@@ -40,7 +40,6 @@ Adds a new custom property to the selected object.  The selected object need not
 
 After selecting the property type, the next step is to give your new property a name and (optionally) a group name, tooltip, and an initial value.<br/>
 
-All tooltips now get `[Type]` prepended.  Example, if type is `Length` the tooltip would be something like `[Length] my tooltip`.
 * `Old style name;groupname;tooltip;value` syntax is still supported in the `Name` field for those who wish to keep using it.  In the old style, before the introduction of this new dialog, all of this information was entered into a single text field.  The syntax for this method is propertyname;groupname;tooltip;value.  You can still enter all of this into the name field if you like, but I doubt anybody is still doing it this way.
 
 Property names are no longer prepended with `dd` automatically.  The prefix is no longer needed with recent versions of FreeCAD where the bug in the expression engine has now been fixed.  If you wish to still continue using the dd prefix you can still do so when you create your property name.  I considered adding a preference for this, but rejected the idea after some deliberation, feeling it would unnecessary complicate the code.  Below is a screenshot of the expression engine property suggestion box that pops up when entering a property reference.
@@ -198,18 +197,32 @@ Change the type of a dynamic property.  Works similarly to rename property excep
 
 ### Set Tooltip
 
-Change the tooltip of a dynamic property.  The tooltip is the brief message that is displayed when hovering the mouse pointer over the property in the property view.  This can be useful as a note to yourself or to other users as to the purpose of the property.
+Change the tooltip of a dynamic property.  The tooltip is the brief message that is displayed when hovering the mouse pointer over the property in the property view.  This can be useful as a note to yourself or to other users as to the purpose of the property.  As of DynamicData version 2.80 and later if the Container class is installed and if the tooltip contains special formatting the Container class proxy code will update the tooltip with the current representation of its value in that format, if possible.
+
+The special formatting is a colon (:) inside brackets [], with the format preceding the colon.  Examples: <pre>
+[mph:] -- becomes [mph: 10.0] for example
+[in/s:]  --- becomes inches per second, e.g. [in/s: 10]
+[in:] -- displays the value in inches in the tooltip, e.g. [in: 5.25]
+[rad:] -- displays an angle in Radians instead of degrees, e.g. [rad: 90]
+
+You can include multiple conversions within the same tooltip:
+
+Miles per hour [mph:]
+Feet per second [ft/s:]
+Kilometers per hour [km/h:]
+</pre>
 
 ### Edit Quantity Property
 ![Edit Quantity icon](freecad/Dynamic_Data/Resources/icons/EditQuantity.svg)
 
 The App::PropertyQuantity properties are very special and unique in FreeCAD in that they can take on any custom unit type.  For example, the same property might be 10 meters, or 5 liters or 9.8 meters / second ^2 or 12 Ohms, and the list goes on and on.  But there is a problem.  Due to a bug in FreeCAD if you set one of these properties to 9.8 meters / second, save the file, and then reload the file, you will find now you have a unitless float value of 9.8 in that property.  The units are not being serialized.  Another problem, there is no way in the GUI to set these to custom unit types.  We can do it easily enough in python with a macro or with DynamicData v2.79 or later, but the serialization issue would still be there.  That's where the new Container class comes in.  It handles the serialization for you.
 
-The way this works is dd creates a companion string property for the App::PropertyQuantity contained in a dd object.  If the original App::PropertyQuantity property is "RPM", then the companion string will be "RPM_String".  RPM_String in this example will hold the string representation of the RPM, and it gets updated every time RPM changes.  The reverse is also true.  You can update RPM by editing RPM_String, as long as RPM is not bound by an expression, especially handy when you want to change the units.  When the file is saved to disk, FreeCAD takes care of putting the string into the file, and when the file is opened from disk, DynamicData handles updating the Quantity property from that string companion.  This is handled by Container class if it is installed, otherwise the Quantity property will not be restored.
+The way this works is dd creates a special string property (DynamicDataQuantityData) for all the App::PropertyQuantity contained in a dd object.  If the original App::PropertyQuantity property is "Length", then the data string will have {"Length":"10.5 mm"} for example.  The data gets updated
+whenever the property changes.  The reverse is also true.  You can update the properties by editing the string, which is in JSON format, as long as the property is not bound by an expression, especially handy when you want to change the units.  When the file is saved to disk, FreeCAD takes care of putting the string into the file, and when the file is opened from disk, DynamicData handles updating the Quantity property from that special property.  This is handled by Container class if it is installed, otherwise the Quantity property will not be restored.
 
-Setting the units can be done in the add new property dialog, via the companion string, or in this command's special dialog for editing this property type.  The dialog supports 2 modes of operation.  In Edit quantity expression mode you can edit the string representation and update the units and/or value there, identically to how you would do it by editing the companion string.  In Edit dimension mode you can edit the fundamental dimensions that FreeCAD uses to define unit types.  There is a list of 8 integer values, one for each of the 8 dimensions: Length, Mass, Time, Electric current, Temperature, Amount of substance (in mol), Luminous intensity, and last but not least, Angle.  The integer value for each is the exponent, 0 meaning don't use this dimension, 1 meaning use it, 2 meaning square it, 3 meaning cube it, etc, and a negative value means put it in the denominator.  For example, 9.8 meters / second^2 would have 1 for Length dimension and -2 for Time dimension because it is length / time^2.  Or you could just use the Acceleration property type for this example, but what if you wanted to model how a volume changes over time?  There might not be a ready made property type for that purpose, so you could use a Quantity type with Length^3 / time for that.
+Setting the units can be done in the add new property dialog, via the data string property, or in this command's special dialog for editing this property type.  The dialog supports 2 modes of operation.  In Edit quantity expression mode you can edit the string representation and update the units and/or value there, identically to how you would do it by editing the companion string.  In Edit dimension mode you can edit the fundamental dimensions that FreeCAD uses to define unit types.  There is a list of 8 integer values, one for each of the 8 dimensions: Length, Mass, Time, Electric current, Temperature, Amount of substance (in mol), Luminous intensity, and last but not least, Angle.  The integer value for each is the exponent, 0 meaning don't use this dimension, 1 meaning use it, 2 meaning square it, 3 meaning cube it, etc, and a negative value means put it in the denominator.  For example, 9.8 meters / second^2 would have 1 for Length dimension and -2 for Time dimension because it is length / time^2.  Or you could just use the Acceleration property type for this example, but what if you wanted to model how a volume changes over time?  There might not be a ready made property type for that purpose, so you could use a Quantity type with Length^3 / time for that.
 
-Note: FreeCAD normalizes all of these dimensions and displays them in that unit, depending on which Unit System is active.  For example, in US Customary all lengths are displayed in inches and in Standard metric all lengths are in millimeters.  At times the value in the companion string might look different from the Quantity property value, but they are in reality the same, and will synch up the next time the Quantity property changes.
+Note: FreeCAD normalizes all of these dimensions and displays them in that unit, depending on which Unit System is active.  For example, in US Customary all lengths are displayed in inches and in Standard metric all lengths are in millimeters.  At times the value in the companion string might look different from the Quantity property value, but they are in reality the same, and will synch up the next time the Quantity property changes.  See the Tooltip section above for getting a representation in your desired units available to you in the tooltip.
 
 In the other mode in the dialog you can edit the dimensions directly.  FreeCAD recognizes these Physical types below with these particular signatures:
 FreeCAD recognized physical types
@@ -300,6 +313,8 @@ If this is True when you create a new dd object it will be added to the currentl
 When you add a new property type you are presented with a list of property types to select from. This list is sorted alphabetically beginning with "Acceleration".  But before we get to the "Acceleration" property type we have at the top of the list the most recently used property types, which are sorted in the order of most recently used.  This setting allows you to choose how many of the most recently used property types you want listed before we get to the rest of the alphabetized list.  A setting of 0 here would disable the most recently used list.  Default is 5.  Maximum is 25.  This value is stored in FreeCAD's parameters, accessible via Tools menu -> Edit Parameters.  This parameter is an Integer type in BaseApp -> Preferences -> Mod -> DynamicData -> mruLength.
 
 ### Release notes
+* 2026.12.10 (version 2.80)<br/>
+** Add tooltip conversion feature to Container class.  For example, put [ft/s:] somewhere in the tool tip to see a speed property in feet per second.
 * 2026.12.05 (version 2.79)<br/>
 ** Add Container and ContainerVP proxy classes
 ** Add support for App::PropertyQuantity customizable unit types
