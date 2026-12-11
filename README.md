@@ -225,15 +225,27 @@ Grams: [g:]
 Pounds: [lb:]
 Ounces: [oz:]
 
-As of version 2.81 and later, the format can be a formula to be interpreted by the FreeCAD expression engine.  It will be combined with the value of the property in default internal unit system.  The equals sign (=) is used where you want a custom formula rather than a simple units conversion.  The = sign is stripped away before passing to evalExpression().  For example, if the desire is to see a volume expressed in gallons, a unit unsupported in FreeCAD we could use this:
+As of version 2.81 and later, the format can be a formula to be interpreted by the FreeCAD expression engine.  
+It will be combined with the value of the property in default internal unit system.  The equals sign (=) is used 
+where you want a custom formula rather than a simple units conversion.  The = sign is stripped away before passing 
+to evalExpression().  For example, if the desire is to see a volume expressed in gallons, a unit unsupported in FreeCAD
+we could use this:
 
 show in gallons [=/3785400:]
 
-If you create a property of type Volume and assign it a value of 3.7854 l (3.7854 liters), and put the above tooltip on that property, then you would see in the tooltip: show in gallons [=/3785400: 1.0] the bit following the : being the representation in gallons.  What gets evaluated by the expression engine is this string: "3785400/3785400" in this particular case.  The first 3785400 is the 1.0 liters expressed in mm^3, the default internal representation.  So, you need to know the internal unit type in order to create your custom formula.  You can see that just by assigning a unitless value of 0.0 to the property.  The key takeaway here is DynamicData inserts the string representation of the current value in the internal units FreeCAD uses for that property type as a string as the first part of your formula.  If your formula is "/3785400", then the expression engine gets str(current_value) + '/3785400' as its expression to evaluate.
+If you create a property of type Volume and assign it a value of 3.7854 l (3.7854 liters), and put the above tooltip on 
+that property, then you would see in the tooltip: show in gallons [=/3785400: 1.0] the bit following the : being the 
+representation in gallons.  What gets evaluated by the expression engine is this string: "3785400/3785400" in this 
+particular case.  The first 3785400 is the 1.0 liters expressed in mm^3, the default internal representation.  So, you 
+need to know the internal unit type in order to create your custom formula.  You can see that just by assigning a unitless 
+value of 0.0 to the property.  The key takeaway here is DynamicData inserts the string representation of the current value 
+in the internal units FreeCAD uses for that property type as a string as the first part of your formula.  If your formula 
+is "/3785400", then the expression engine gets str(current_value) + '/3785400' as its expression to evaluate.
 
 show in Fahrenheit: [=*1.8-459.67: 31.999999999999943]
 
-In the above I was using 237.15 K as the property value.  The result should be exactly 32.0 F, but due to the inherent inaccuracy in the way computers store floating point values the result is slightly off.  Alternatively:
+In the above I was using 237.15 K as the property value.  The result should be exactly 32.0 F, but due to the inherent 
+inaccuracy in the way computers store floating point values the result is slightly off.  Alternatively:
 
 Fahrenheit = [= - dd.Temperature / K + (dd.Temperature / K - 273.15) * 9 / 5 + 32: 32.0]
 
@@ -243,9 +255,14 @@ Celsius: [=-273.15:]
 
 Don't forget to use the = sign because otherwise the system interprets a numeric only value as a scaling factor.  For example:
 
-(INCORRECT!) Celsius: [-273.15:] produces [-273.15: -1] for a value of 273.15 K because -273.15 is interpreted as a scale and 273.15 / -273.15 = -1.  I ran into this exact issue when developing this, which is why the = sign is needed to distinguish a custom formula from a simple unit representation.  Internally, we use getValueAs(format) and evalExpression('value as a string' + 'formula as a string') for these operations.  getValueAs('2') essentially means divide it by 2.  If that is what you want, I suggest explicitly using [=/2:] instead of [2:], but both have the same effect.
+(INCORRECT!) Celsius: [-273.15:] produces [-273.15: -1] for a value of 273.15 K because -273.15 is interpreted as a scale and 
+273.15 / -273.15 = -1.  I ran into this exact issue when developing this, which is why the = sign is needed to distinguish a 
+custom formula from a simple unit representation.  Internally, we use getValueAs(format) and evalExpression('value as a string' 
++ 'formula as a string') for these operations.  getValueAs('2') essentially means divide it by 2.  If that is what you want, I
++ suggest explicitly using [=/2:] instead of [2:], but both have the same effect.
 
-For an angular velocity custom value, create a new property of type App::PropertyQuantity and assign value of 360 deg/s, then these tooltips can work.
+For an angular velocity custom value, create a new property of type App::PropertyQuantity and assign value of 360 deg/s, then 
+these tooltips can work.
 
 Degrees per second: [deg/s:]
 Radians per second: [rad/s:]
@@ -276,14 +293,17 @@ For steradians (sr), we can compute from the BeamAngle (60 degrees) (and cd = 10
 
 Steradians Solid angle (sr): [=*2*pi*(1-cos(dd.BeamAngle/2))/(dd.LuminousIntensity/1cd): 0.8417872144769325]
 
-So, the full tooltip for this example of a property of type LiminousIntensity at a value of 10 cd, along with companion properties of type Distance (BeamDistance = 1 m) and Angle (BeamAngle = 60 degrees), these tooltips on the LuminousIntensity property can be used:
+So, the full tooltip for this example of a property of type LiminousIntensity at a value of 10 cd, along with companion 
+properties of type Distance (BeamDistance = 1 m) and Angle (BeamAngle = 60 degrees), these tooltips on the LuminousIntensity 
+property can be used:
 
 Isotropic luminous flux (lm): [=*4*pi: 125.66370614359172]
 Beam angle luminous flux (lm): [=*2*pi*(1-cos(dd.BeamAngle/2)): 8.417872144769325]
 Illuminance (lx): [=*1/(dd.BeamDistance/1m)^2: 10.0]
 Steradians Solid angle (sr): [=*2*pi*(1-cos(dd.BeamAngle/2))/(dd.LuminousIntensity/1cd): 0.8417872144769325]
 
-Bear in mind, unless the property value changes there is no update to the tooltip.  It only happens in onChanged(), so you need to toggle the value of 10 cd to 11 cd, and then back to 10 cd in order to trigger the updated tooltip.
+Bear in mind, unless the property value changes there is no update to the tooltip.  It only happens in onChanged(), so 
+you need to toggle the value of 10 cd to 11 cd, and then back to 10 cd in order to trigger the updated tooltip.
 
 </pre>
 
