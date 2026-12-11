@@ -25,8 +25,8 @@
 __title__   = "DynamicData"
 __author__  = "Mark Ganson <TheMarkster>"
 __url__     = "https://github.com/mwganson/DynamicData"
-__date__    = "2026.12.10"
-__version__ = "2.80"
+__date__    = "2026.12.11"
+__version__ = "2.81"
 
 version = float(__version__)
 mostRecentTypes=[]
@@ -1701,15 +1701,33 @@ class Container:
         for bracket in brackets:
             stripped = bracket[1:-1]
             format,value = stripped.split(":", 1)
-            try:
-                value = FreeCAD.Units.Quantity(getattr(fp, prop)).getValueAs(format).UserString
-                replacements.append(f"[{format}: {value}]")
-            except Exception as exc:
-                FreeCAD.Console.PrintWarning(
-                    f"DynamicData: {fp}, unable to convert property {prop} "
-                    f"using {bracket}: {exc}\n"
-                )
-                replacements.append(f"[{format}: Invalid]")
+            #custom formulae begin with =, e.g. show mm as inches [=*25.4:]
+            ismath = bool(format.strip().startswith("="))
+            if ismath:
+                try:
+                    unitlessval = getattr(fp,prop).Value
+                    asformula = fp.evalExpression(str(unitlessval) + format.strip()[1:])
+                    replacements.append(f"[{format}: {asformula}]")
+                except Exception as exc:
+
+                    FreeCAD.Console.PrintWarning(
+                        f"DynamicData: {fp}, unable to convert property {prop} "
+                        f"using {bracket}: {exc}\n"
+                    )
+                    replacements.append(f"[{format}: Invalid]")
+            else: #not a custom formula, but a unit type
+                try:
+                    value = FreeCAD.Units.Quantity(getattr(fp, prop)).getValueAs(format).UserString
+                    replacements.append(f"[{format}: {value}]")
+                except Exception as exc:
+
+                    FreeCAD.Console.PrintWarning(
+                        f"DynamicData: {fp}, unable to convert property {prop} "
+                        f"using {bracket}: {exc}\n"
+                    )
+                    replacements.append(f"[{format}: Invalid]")
+
+
 
         for old, new in zip(brackets, replacements):
             tooltip = tooltip.replace(old, new)

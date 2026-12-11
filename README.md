@@ -208,8 +208,83 @@ The special formatting is a colon (:) inside brackets [], with the format preced
 You can include multiple conversions within the same tooltip:
 
 Miles per hour [mph:]
+Miles per hour [mi/h:]
 Feet per second [ft/s:]
 Kilometers per hour [km/h:]
+
+Litres: [l:]
+Cubic feet: [ft^3:]
+Cubic inches: [in^3:]
+
+Square metres: [m^2:]
+Square feet: [ft^2:]
+Square inches: [in^2:]
+
+Kilograms: [kg:]
+Grams: [g:]
+Pounds: [lb:]
+Ounces: [oz:]
+
+As of version 2.81 and later, the format can be a formula to be interpreted by the FreeCAD expression engine.  It will be combined with the value of the property in default internal unit system.  The equals sign (=) is used where you want a custom formula rather than a simple units conversion.  The = sign is stripped away before passing to evalExpression().  For example, if the desire is to see a volume expressed in gallons, a unit unsupported in FreeCAD we could use this:
+
+show in gallons [=/3785400:]
+
+If you create a property of type Volume and assign it a value of 3.7854 l (3.7854 liters), and put the above tooltip on that property, then you would see in the tooltip: show in gallons [=/3785400: 1.0] the bit following the : being the representation in gallons.  What gets evaluated by the expression engine is this string: "3785400/3785400" in this particular case.  The first 3785400 is the 1.0 liters expressed in mm^3, the default internal representation.  So, you need to know the internal unit type in order to create your custom formula.  You can see that just by assigning a unitless value of 0.0 to the property.  The key takeaway here is DynamicData inserts the string representation of the current value in the internal units FreeCAD uses for that property type as a string as the first part of your formula.  If your formula is "/3785400", then the expression engine gets str(current_value) + '/3785400' as its expression to evaluate.
+
+show in Fahrenheit: [=*1.8-459.67: 31.999999999999943]
+
+In the above I was using 237.15 K as the property value.  The result should be exactly 32.0 F, but due to the inherent inaccuracy in the way computers store floating point values the result is slightly off.  Alternatively:
+
+Fahrenheit = [= - dd.Temperature / K + (dd.Temperature / K - 273.15) * 9 / 5 + 32: 32.0]
+
+This one is more complicated because we have to jump through a few hoops.  Actual formula would be (K - 237.5) * 9 / 5 + 32, but because DynamicData is not parsing the input other than simply prepending the string representation in the default units to the formula, we have to workaround not being able to have an open parenthesis as the first character in the formula.  The workaround is to first zero out that supplied value with - dd.Temperature (in this particular case "Temperature" is the name of the property).  The / K bit is needed because otherwise we get a unit mismatch.  Recall that the string representation provided to the formula is unitless float, but in the default internal unit.  In this case '273.15' is supplied to the beginning of the formula, so in order to subtract 273.15K we have to use / K to remove that unit because obj.evalExpression('273.15 - 237.15 K') is a unit mismatch, but obj.evalExpression('273.15 - 273.15 K / K') works and returns 0.0.  Then we use the same trick to prevent the same mismatch when subtracting 273.15.
+
+Celsius: [=-273.15:]
+
+Don't forget to use the = sign because otherwise the system interprets a numeric only value as a scaling factor.  For example:
+
+(INCORRECT!) Celsius: [-273.15:] produces [-273.15: -1] for a value of 273.15 K because -273.15 is interpreted as a scale and 273.15 / -273.15 = -1.  I ran into this exact issue when developing this, which is why the = sign is needed to distinguish a custom formula from a simple unit representation.  Internally, we use getValueAs(format) and evalExpression('value as a string' + 'formula as a string') for these operations.  getValueAs('2') essentially means divide it by 2.  If that is what you want, I suggest explicitly using [=/2:] instead of [2:], but both have the same effect.
+
+For an angular velocity custom value, create a new property of type App::PropertyQuantity and assign value of 360 deg/s, then these tooltips can work.
+
+Degrees per second: [deg/s:]
+Radians per second: [rad/s:]
+RPM: [=/360*60:]
+
+Human blood pressure is typically expressed in mmHg, and can be converted from Pa as such:
+
+Blood pressure (mmHg): [=/133.322387415:]
+Torr: [Torr:] (very, very close, but not exactly mmHg)
+pounds per square inch: [psi:]
+pounds per square inch: [lbf/in^2:]
+
+Note: FreeCAD supports lb, lbm (pounds mass), and lbf (pounds force).
+
+Luminosity is stored as cd.
+
+Isotropic luminous flux (lm): [=*4*pi: 125.66370614359172]
+
+Or for a particular beam angle, create a dd property of type Angle called BeamAngle and set to 10 degrees, then:
+
+Luminous flux based on BeamAngle (lm): [=*2*pi*(1-cos(dd.BeamAngle/2)): 0.23909417039326833]
+
+For lux we need to know the distance, so create a property of type Distance named BeamDistance and give it 1 meter, then:
+
+Illuminance (lx): [=*1/(dd.BeamDistance/1m)^2: 10.0]
+
+For steradians (sr), we can compute from the BeamAngle (60 degrees) (and cd = 10) used above:
+
+Steradians Solid angle (sr): [=*2*pi*(1-cos(dd.BeamAngle/2))/(dd.LuminousIntensity/1cd): 0.8417872144769325]
+
+So, the full tooltip for this example of a property of type LiminousIntensity at a value of 10 cd, along with companion properties of type Distance (BeamDistance = 1 m) and Angle (BeamAngle = 60 degrees), these tooltips on the LuminousIntensity property can be used:
+
+Isotropic luminous flux (lm): [=*4*pi: 125.66370614359172]
+Beam angle luminous flux (lm): [=*2*pi*(1-cos(dd.BeamAngle/2)): 8.417872144769325]
+Illuminance (lx): [=*1/(dd.BeamDistance/1m)^2: 10.0]
+Steradians Solid angle (sr): [=*2*pi*(1-cos(dd.BeamAngle/2))/(dd.LuminousIntensity/1cd): 0.8417872144769325]
+
+Bear in mind, unless the property value changes there is no update to the tooltip.  It only happens in onChanged(), so you need to toggle the value of 10 cd to 11 cd, and then back to 10 cd in order to trigger the updated tooltip.
+
 </pre>
 
 ### Edit Quantity Property
@@ -227,7 +302,7 @@ Note: FreeCAD normalizes all of these dimensions and displays them in that unit,
 In the other mode in the dialog you can edit the dimensions directly.  FreeCAD recognizes these Physical types below with these particular signatures:
 FreeCAD recognized physical types
 <pre>
-Physical Type               Unit Signature             Value 
+Physical Type               Unit Signature             Value
                             (L, M, T, I, Θ, N, J, A)   1.0
 Acceleration                (1, 0, -2, 0, 0, 0, 0, 0)  1.000000 mm/s^2
 AmountOfSubstance           (0, 0, 0, 0, 0, 1, 0, 0)   1.000000 mol
@@ -313,6 +388,8 @@ If this is True when you create a new dd object it will be added to the currentl
 When you add a new property type you are presented with a list of property types to select from. This list is sorted alphabetically beginning with "Acceleration".  But before we get to the "Acceleration" property type we have at the top of the list the most recently used property types, which are sorted in the order of most recently used.  This setting allows you to choose how many of the most recently used property types you want listed before we get to the rest of the alphabetized list.  A setting of 0 here would disable the most recently used list.  Default is 5.  Maximum is 25.  This value is stored in FreeCAD's parameters, accessible via Tools menu -> Edit Parameters.  This parameter is an Integer type in BaseApp -> Preferences -> Mod -> DynamicData -> mruLength.
 
 ### Release notes
+* 2026.12.11 (version 2.81)<br/>
+** More work on tooltip conversion.  Now supports arbitrary formula in the format field, which is interpreted by the expression engine as a formula against the default value in the internal units of the property.  See tooltip section above for more details.
 * 2026.12.10 (version 2.80)<br/>
 ** Add tooltip conversion feature to Container class.  For example, put [ft/s:] somewhere in the tool tip to see a speed property in feet per second.
 * 2026.12.05 (version 2.79)<br/>
