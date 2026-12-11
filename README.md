@@ -249,7 +249,16 @@ inaccuracy in the way computers store floating point values the result is slight
 
 Fahrenheit = [= - dd.Temperature / K + (dd.Temperature / K - 273.15) * 9 / 5 + 32: 32.0]
 
-This one is more complicated because we have to jump through a few hoops.  Actual formula would be (K - 237.5) * 9 / 5 + 32, but because DynamicData is not parsing the input other than simply prepending the string representation in the default units to the formula, we have to workaround not being able to have an open parenthesis as the first character in the formula.  The workaround is to first zero out that supplied value with - dd.Temperature (in this particular case "Temperature" is the name of the property).  The / K bit is needed because otherwise we get a unit mismatch.  Recall that the string representation provided to the formula is unitless float, but in the default internal unit.  In this case '273.15' is supplied to the beginning of the formula, so in order to subtract 273.15K we have to use / K to remove that unit because obj.evalExpression('273.15 - 237.15 K') is a unit mismatch, but obj.evalExpression('273.15 - 273.15 K / K') works and returns 0.0.  Then we use the same trick to prevent the same mismatch when subtracting 273.15.
+This one is more complicated because we have to jump through a few hoops.  Actual formula would be 
+(K - 237.5) * 9 / 5 + 32, but because DynamicData is not parsing the input other than simply prepending the string 
+representation in the default units to the formula, we have to workaround not being able to have an open parenthesis
+as the first character in the formula.  The workaround is to first zero out that supplied value with - dd.Temperature 
+(in this particular case "Temperature" is the name of the property).  The / K bit is needed because otherwise we get 
+a unit mismatch.  Recall that the string representation provided to the formula is unitless float, but in the default
+internal unit.  In this case '273.15' is supplied to the beginning of the formula, so in order to subtract 273.15K we 
+have to use / K to remove that unit because obj.evalExpression('273.15 - 237.15 K') is a unit mismatch, but 
+obj.evalExpression('273.15 - 273.15 K / K') works and returns 0.0.  Then we use the same trick to prevent the same 
+mismatch when subtracting 273.15.
 
 Celsius: [=-273.15:]
 
