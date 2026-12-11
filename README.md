@@ -266,11 +266,11 @@ Don't forget to use the = sign because otherwise the system interprets a numeric
 
 (INCORRECT!) Celsius: [-273.15:] produces [-273.15: -1] for a value of 273.15 K because -273.15 is interpreted as a scale and 
 273.15 / -273.15 = -1.  I ran into this exact issue when developing this, which is why the = sign is needed to distinguish a 
-custom formula from a simple unit representation.  Internally, we use getValueAs(format) and evalExpression('value as a string' 
-+ 'formula as a string') for these operations.  getValueAs('2') essentially means divide it by 2.  If that is what you want, I
-+ suggest explicitly using [=/2:] instead of [2:], but both have the same effect.
+custom formula from a simple unit representation.  Internally, we use getValueAs(format) and 
+evalExpression('value as a string' + 'formula as a string') for these operations.  getValueAs('2') essentially means divide it
+by 2.  If that is what you want, I suggest explicitly using [=/2:] instead of [2:], but both have the same effect.
 
-For an angular velocity custom value, create a new property of type App::PropertyQuantity and assign value of 360 deg/s, then 
+For an angular velocity custom value, create a new property of type App::PropertyQuantity and assign value of 360 deg/s, then
 these tooltips can work.
 
 Degrees per second: [deg/s:]
