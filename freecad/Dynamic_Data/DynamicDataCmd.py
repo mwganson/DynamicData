@@ -26,7 +26,7 @@ __title__   = "DynamicData"
 __author__  = "Mark Ganson <TheMarkster>"
 __url__     = "https://github.com/mwganson/DynamicData"
 __date__    = "2026.12.11"
-__version__ = "2.81"
+__version__ = "2.82"
 
 version = float(__version__)
 mostRecentTypes=[]
@@ -1677,6 +1677,52 @@ class Container:
                 expr = expression[1]
         return expr
 
+    def updateTooltips(self, fp):
+        """update all dynamic tooltips"""
+
+        for prop in fp.PropertiesList:
+
+            tooltip = fp.getDocumentationOfProperty(prop)
+            #looking for all instances of [format:value] where value is optional, whitespace allowed
+            #examples: [km/s:32.5] (32.5 gets replaced if the value changes); [mph:]
+            brackets = re.findall(r'\[\s*[^:\[\]\s][^:\[\]]*:[^\[\]]*\]', tooltip)
+            replacements = []
+            for bracket in brackets:
+                stripped = bracket[1:-1]
+                format,value = stripped.split(":", 1)
+                #custom formulae begin with =, e.g. show mm as inches [=*25.4:]
+                ismath = bool(format.strip().startswith("="))
+                if ismath:
+                    try:
+                        unitlessval = getattr(fp,prop).Value
+                        asformula = fp.evalExpression(str(unitlessval) + format.strip()[1:])
+                        replacements.append(f"[{format}: {asformula}]")
+                    except Exception as exc:
+
+                        FreeCAD.Console.PrintWarning(
+                            f"DynamicData: {fp}, unable to convert property {prop} "
+                            f"using {bracket}: {exc}\n"
+                        )
+                        replacements.append(f"[{format}: Invalid]")
+                else: #not a custom formula, but a unit type
+                    try:
+                        value = FreeCAD.Units.Quantity(getattr(fp, prop)).getValueAs(format).UserString
+                        replacements.append(f"[{format}: {value}]")
+                    except Exception as exc:
+
+                        FreeCAD.Console.PrintWarning(
+                            f"DynamicData: {fp}, unable to convert property {prop} "
+                            f"using {bracket}: {exc}\n"
+                        )
+                        replacements.append(f"[{format}: Invalid]")
+
+            for old, new in zip(brackets, replacements):
+                tooltip = tooltip.replace(old, new)
+
+            if replacements:
+                fp.setDocumentationOfProperty(prop, tooltip)
+
+
     def onChanged(self, fp, prop):
         if getattr(self, "updating", False): #ignore signals caused by our own updates
             return
@@ -1692,50 +1738,6 @@ class Container:
         if prop == "DynamicDataQuantityData":
             self.loadQuantityDictionary(fp)
             self.setPropertiesFromDictionary(fp)
-
-        tooltip = fp.getDocumentationOfProperty(prop)
-        #looking for all instances of [format:value] where value is optional, whitespace allowed
-        #examples: [km/s:32.5] (32.5 gets replaced if the value changes); [mph:]
-        brackets = re.findall(r'\[\s*[^:\[\]\s][^:\[\]]*:[^\[\]]*\]', tooltip)
-        replacements = []
-        for bracket in brackets:
-            stripped = bracket[1:-1]
-            format,value = stripped.split(":", 1)
-            #custom formulae begin with =, e.g. show mm as inches [=*25.4:]
-            ismath = bool(format.strip().startswith("="))
-            if ismath:
-                try:
-                    unitlessval = getattr(fp,prop).Value
-                    asformula = fp.evalExpression(str(unitlessval) + format.strip()[1:])
-                    replacements.append(f"[{format}: {asformula}]")
-                except Exception as exc:
-
-                    FreeCAD.Console.PrintWarning(
-                        f"DynamicData: {fp}, unable to convert property {prop} "
-                        f"using {bracket}: {exc}\n"
-                    )
-                    replacements.append(f"[{format}: Invalid]")
-            else: #not a custom formula, but a unit type
-                try:
-                    value = FreeCAD.Units.Quantity(getattr(fp, prop)).getValueAs(format).UserString
-                    replacements.append(f"[{format}: {value}]")
-                except Exception as exc:
-
-                    FreeCAD.Console.PrintWarning(
-                        f"DynamicData: {fp}, unable to convert property {prop} "
-                        f"using {bracket}: {exc}\n"
-                    )
-                    replacements.append(f"[{format}: Invalid]")
-
-
-
-        for old, new in zip(brackets, replacements):
-            tooltip = tooltip.replace(old, new)
-
-        if replacements:
-            fp.setDocumentationOfProperty(prop, tooltip)
-
-
 
     def setPropertiesFromDictionary(self, fp):
         """quantity_dictionary already updated when this is called"""
@@ -1818,7 +1820,7 @@ class Container:
 
 
     def execute(self, fp):
-        pass
+        self.updateTooltips(fp)
 
 
 # if __name__ == "__main__":
