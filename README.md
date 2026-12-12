@@ -199,14 +199,15 @@ Change the type of a dynamic property.  Works similarly to rename property excep
 
 Change the tooltip of a dynamic property.  The tooltip is the brief message that is displayed when hovering the mouse pointer over the property in the property view.  This can be useful as a note to yourself or to other users as to the purpose of the property.  As of DynamicData version 2.80 and later if the Container class is installed and if the tooltip contains special formatting the Container class proxy code will update the tooltip with the current representation of its value in that format, if possible.
 
-The special formatting is a colon (:) inside brackets [], with the format preceding the colon.  Examples: <pre>
+The special formatting is a colon (:) inside brackets [], with the format preceding the colon.  Examples:
+<pre>
 [mph:] -- becomes [mph: 10.0] for example
 [in/s:]  --- becomes inches per second, e.g. [in/s: 10]
 [in:] -- displays the value in inches in the tooltip, e.g. [in: 5.25]
 [rad:] -- displays an angle in Radians instead of degrees, e.g. [rad: 90]
-
+</pre>
 You can include multiple conversions within the same tooltip:
-
+<pre>
 Miles per hour [mph:]
 Miles per hour [mi/h:]
 Feet per second [ft/s:]
@@ -224,15 +225,15 @@ Kilograms: [kg:]
 Grams: [g:]
 Pounds: [lb:]
 Ounces: [oz:]
-
+</pre>
 As of version 2.81 and later, the format can be a formula to be interpreted by the FreeCAD expression engine.  
 It will be combined with the value of the property in default internal unit system.  The equals sign (=) is used 
 where you want a custom formula rather than a simple units conversion.  The = sign is stripped away before passing 
 to evalExpression().  For example, if the desire is to see a volume expressed in gallons, a unit unsupported in FreeCAD
 we could use this:
-
+<pre>
 show in gallons [=/3785400:]
-
+</pre>
 If you create a property of type Volume and assign it a value of 3.7854 l (3.7854 liters), and put the above tooltip on 
 that property, then you would see in the tooltip: show in gallons [=/3785400: 1.0] the bit following the : being the 
 representation in gallons.  What gets evaluated by the expression engine is this string: "3785400/3785400" in this 
@@ -241,14 +242,14 @@ need to know the internal unit type in order to create your custom formula.  You
 value of 0.0 to the property.  The key takeaway here is DynamicData inserts the string representation of the current value 
 in the internal units FreeCAD uses for that property type as a string as the first part of your formula.  If your formula 
 is "/3785400", then the expression engine gets str(current_value) + '/3785400' as its expression to evaluate.
-
+<pre>
 show in Fahrenheit: [=*1.8-459.67: 31.999999999999943]
-
+</pre>
 In the above I was using 237.15 K as the property value.  The result should be exactly 32.0 F, but due to the inherent 
 inaccuracy in the way computers store floating point values the result is slightly off.  Alternatively:
-
+<pre>
 Fahrenheit = [= - dd.Temperature / K + (dd.Temperature / K - 273.15) * 9 / 5 + 32: 32.0]
-
+</pre>
 This one is more complicated because we have to jump through a few hoops.  Actual formula would be 
 (K - 237.5) * 9 / 5 + 32, but because DynamicData is not parsing the input other than simply prepending the string 
 representation in the default units to the formula, we have to workaround not being able to have an open parenthesis
@@ -259,9 +260,9 @@ internal unit.  In this case '273.15' is supplied to the beginning of the formul
 have to use / K to remove that unit because obj.evalExpression('273.15 - 237.15 K') is a unit mismatch, but 
 obj.evalExpression('273.15 - 273.15 K / K') works and returns 0.0.  Then we use the same trick to prevent the same 
 mismatch when subtracting 273.15.
-
+<pre>
 Celsius: [=-273.15:]
-
+</pre>
 Don't forget to use the = sign because otherwise the system interprets a numeric only value as a scaling factor.  For example:
 
 (INCORRECT!) Celsius: [-273.15:] produces [-273.15: -1] for a value of 273.15 K because -273.15 is interpreted as a scale and 
@@ -272,48 +273,44 @@ by 2.  If that is what you want, I suggest explicitly using [=/2:] instead of [2
 
 For an angular velocity custom value, create a new property of type App::PropertyQuantity and assign value of 360 deg/s, then
 these tooltips can work.
-
+<pre>
 Degrees per second: [deg/s:]
 Radians per second: [rad/s:]
 RPM: [=/360*60:]
-
+</pre>
 Human blood pressure is typically expressed in mmHg, and can be converted from Pa as such:
-
+<pre>
 Blood pressure (mmHg): [=/133.322387415:]
 Torr: [Torr:] (very, very close, but not exactly mmHg)
 pounds per square inch: [psi:]
 pounds per square inch: [lbf/in^2:]
-
+</pre>
 Note: FreeCAD supports lb, lbm (pounds mass), and lbf (pounds force).
 
 Luminosity is stored as cd.
-
+<pre>
 Isotropic luminous flux (lm): [=*4*pi: 125.66370614359172]
-
+</pre>
 Or for a particular beam angle, create a dd property of type Angle called BeamAngle and set to 10 degrees, then:
-
+<pre>
 Luminous flux based on BeamAngle (lm): [=*2*pi*(1-cos(dd.BeamAngle/2)): 0.23909417039326833]
-
+</pre>
 For lux we need to know the distance, so create a property of type Distance named BeamDistance and give it 1 meter, then:
-
+<pre>
 Illuminance (lx): [=*1/(dd.BeamDistance/1m)^2: 10.0]
-
+</pre>
 For steradians (sr), we can compute from the BeamAngle (60 degrees) (and cd = 10) used above:
-
+<pre>
 Steradians Solid angle (sr): [=*2*pi*(1-cos(dd.BeamAngle/2))/(dd.LuminousIntensity/1cd): 0.8417872144769325]
-
+</pre>
 So, the full tooltip for this example of a property of type LiminousIntensity at a value of 10 cd, along with companion 
 properties of type Distance (BeamDistance = 1 m) and Angle (BeamAngle = 60 degrees), these tooltips on the LuminousIntensity 
 property can be used:
-
+<pre>
 Isotropic luminous flux (lm): [=*4*pi: 125.66370614359172]
 Beam angle luminous flux (lm): [=*2*pi*(1-cos(dd.BeamAngle/2)): 8.417872144769325]
 Illuminance (lx): [=*1/(dd.BeamDistance/1m)^2: 10.0]
 Steradians Solid angle (sr): [=*2*pi*(1-cos(dd.BeamAngle/2))/(dd.LuminousIntensity/1cd): 0.8417872144769325]
-
-Bear in mind, unless the property value changes there is no update to the tooltip.  It only happens in onChanged(), so 
-you need to toggle the value of 10 cd to 11 cd, and then back to 10 cd in order to trigger the updated tooltip.
-
 </pre>
 
 ### Edit Quantity Property
