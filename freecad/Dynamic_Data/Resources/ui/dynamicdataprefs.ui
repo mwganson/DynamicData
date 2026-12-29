@@ -106,6 +106,27 @@
     </widget>
    </item>
    <item>
+    <widget class="Gui::PrefCheckBox" name="RememberDockPosition">
+     <property name="toolTip">
+      <string>If enabled, DynamicData will save the position of the dock window
+when using the References widget.  Uncheck this if you prefer to start
+the widget in floating mode every time.</string>
+     </property>
+     <property name="text">
+      <string>Remember references dock widget position</string>
+     </property>
+     <property name="checked">
+      <bool>true</bool>
+     </property>
+     <property name="prefEntry" stdset="0">
+      <cstring>RememberDockPosition</cstring>
+     </property>
+     <property name="prefPath" stdset="0">
+      <cstring>Mod/DynamicData</cstring>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="Gui::PrefCheckBox" name="SupportViewObjectProperties">
      <property name="toolTip">
       <string>If enabled, Dynamic Data will support operating on View properties of objects</string>
