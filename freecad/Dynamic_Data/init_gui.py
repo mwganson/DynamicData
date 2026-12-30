@@ -66,20 +66,27 @@ class DynamicDataWorkbench(Gui.Workbench):
     def Initialize(self):
         """This function is executed when FreeCAD starts"""
         import freecad.Dynamic_Data.DynamicDataCmd as DynamicDataCmd #needed files for FreeCAD commands
-        self.list = ["DynamicDataCreateObject", "DynamicDataToggleContainerClass",
+        self.list = ["DynamicDataCreateObject",
+                     "DynamicDataToggleContainerClass",
                     "DynamicDataAddProperty",
-                    "DynamicDataEditEnumeration", "DynamicDataCreateConfiguration",
-                    "DynamicDataRemoveProperty", "DynamicDataImportNamedConstraints",
-                    "DynamicDataImportAliases","DynamicDataCopyProperty",
-                    "DynamicDataRenameProperty","DynamicDataEditQuantityProperty",
+                    "DynamicDataReferences",
+                    "DynamicDataRemoveProperty",
+                    "DynamicDataImportNamedConstraints",
+                    "DynamicDataImportAliases",
+                    "DynamicDataCopyProperty",
+                    "DynamicDataRenameProperty",
+                    "DynamicDataEditQuantityProperty",
                     "DynamicDataRetypeProperty",
                     "DynamicDataSetTooltip",
-                    "DynamicDataMoveToNewGroup","DynamicDataSettings",
+                    "DynamicDataMoveToNewGroup",
+                    "DynamicDataEditEnumeration",
+                    "DynamicDataCreateConfiguration",
+                    "DynamicDataSettings",
                     "DynamicDataCommands"] # A list of command names created in the line above
         if pg.GetBool("CondensedToolbar", True):
             self.appendToolbar("DynamicData Commands",  [self.list[-1]]) # leave DDCommands off toolbar
         else:
-            self.appendToolbar("DynamicData Commands", self.list[:-6])
+            self.appendToolbar("DynamicData Commands", self.list[:-1])
         self.appendMenu("&DynamicData", self.list) # creates a new menu
         #considered putting the menu inside the Edit menu, but decided against it
         #self.appendMenu(["&Edit","DynamicData"],self.list) # appends a submenu to an existing menu

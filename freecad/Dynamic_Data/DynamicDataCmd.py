@@ -25,8 +25,8 @@
 __title__   = "DynamicData"
 __author__  = "Mark Ganson <TheMarkster>"
 __url__     = "https://github.com/mwganson/DynamicData"
-__date__    = "2026.12.11"
-__version__ = "2.82"
+__date__    = "2026.12.29"
+__version__ = "2.83"
 
 version = float(__version__)
 mostRecentTypes=[]
@@ -40,7 +40,7 @@ try:
 except:
     QtWidgets = QtGui #compatibility for older versions of FreeCAD
 
-import FreeCAD, FreeCADGui, os, math, re, ast, json
+import FreeCAD, FreeCADGui, os, sys, math, re, ast, json
 App = FreeCAD
 Gui = FreeCADGui
 __dir__ = os.path.dirname(__file__)
@@ -110,7 +110,151 @@ class DynamicDataBaseCommandClass:
             super().accept()
 
         ### end of SelectObjects class definition
+    def processLinkTypes(self, ptype, doc, value):
+        """processes value as a string in the form of [obj, obj2] where obj and obj2
+           are the names or labels of objects in document doc and returns a list of
+           the actual document objects.  Supports Link, LinkList, and LinkSubList and
+           related types, including XLink, etc.
 
+           If ptype is a full property type, such as "App::PropertyLinkGlobal", then
+           the caller needs to use ptype.replace("App::Property","") when calling.
+        """
+        if ptype in ["Link",
+                    "LinkChild",
+                    "LinkGlobal",
+                    "PlacementLink",
+                    "XLink",
+                    "XLinkSub",]:
+            if value:
+                link = self.getLink(value, doc, "X" in ptype)
+                return link
+        elif ptype in ["LinkList","LinkListChild","LinkListGlobal","XLinkList"]:
+            if value:
+                links = self.getLinkList(value, doc, "X" in ptype)
+                return links
+        elif ptype in ["LinkSubList",
+                      "LinkSubListChild",
+                      "LinkSubListGlobal",
+                      "LinkSubListHidden",
+                      "XLinkSubList",
+                    ] and value:
+            links = self.getLinkSubList(value, doc, "X" in value)
+            return links
+
+    def getLinkSubList(self, userstring, doc, allow_crossdocument=False):
+        """Converts LinkSubList or XLinkSubList input into a list of
+        (DocumentObject, subelement_tuple) pairs.
+
+        Accepts unquoted strings such as:
+        [(Sphere,(Vertex1,Face1)),(container_test#Cube,(Face1))]
+        """
+        if not userstring:
+            return []
+        if isinstance(userstring, str):
+            try:
+                cleaned = re.sub(
+                    r'(?<![\w"#])([\w#]+)(?![\w"])',
+                    r'"\1"',
+                    userstring
+                )
+                names = ast.literal_eval(cleaned)
+            except Exception as exc:
+                FreeCAD.Console.PrintCritical(
+                    f"LinkSubList parsing error: {type(exc).__name__}: {exc}\n"
+                )
+                raise EvalError(f"cannot evaluate {userstring}")
+        else:
+            names = userstring
+        links = []
+        for name, subelements in names:
+            if isinstance(name, str) and "#" in name:
+                docname, objname = name.split("#", 1)
+                target_doc = FreeCAD.getDocument(docname)
+                if target_doc is None:
+                    raise EvalError(f"Document not found: {docname}")
+                if target_doc != doc and not allow_crossdocument:
+                    raise EvalError(
+                        "Property does not support cross-document linking; "
+                        "see the XLinkSubList family of property types."
+                    )
+            else:
+                target_doc = doc
+                objname = name
+            link = self.getObjectByNameOrLabel(objname, target_doc)
+            if link is None:
+                raise EvalError(f"getLinkSubList() -> Object not found: {name}")
+            if isinstance(subelements, str):
+                subelements = (subelements,)
+            links.append((link, subelements))
+        return links
+
+    def getLinkList(self, userstring, doc, allow_crossdocument=False):
+
+        """Converts LinkList or XLinkList input into a list of DocumentObjects.
+
+        Accepts unquoted strings such as:
+        [Sphere,Cube]
+        [Sphere,container_test2#Cube]
+        """
+
+        if not userstring:
+            return []
+        if isinstance(userstring, str):
+            try:
+                cleaned = re.sub(
+                    r'(?<![\w"#])([\w#]+)(?![\w"])',
+                    r'"\1"',
+                    userstring
+                )
+                names = ast.literal_eval(cleaned)
+            except Exception:
+                raise EvalError(f"cannot evaluate {userstring}")
+        else:
+            names = userstring
+        links = []
+        for name in names:
+            if isinstance(name, str) and "#" in name:
+                docname, objname = name.split("#", 1)
+                target_doc = FreeCAD.getDocument(docname)
+                if target_doc is None:
+                    raise EvalError(f"Document not found: {docname}")
+                if target_doc != doc and not allow_crossdocument:
+                    raise EvalError(
+                        "Property does not support cross-document linking; "
+                        "see XLinkList."
+                    )
+            else:
+                target_doc = doc
+                objname = name
+            link = self.getObjectByNameOrLabel(objname, target_doc)
+            if link is None:
+                raise EvalError(f"getLinkList() -> Object not found: {name}")
+            links.append(link)
+        return links
+
+    def getLink(self, userstring, doc, allow_crossdocument = False):
+        """userstring will be of the form ObjectNameOrLabel"""
+        if allow_crossdocument and "#" in userstring:
+            docname, objname = userstring.split("#", 1)
+            target_doc = FreeCAD.getDocument(docname)
+            link = self.getObjectByNameOrLabel(objname, target_doc)
+            return link
+        elif not allow_crossdocument and "#" in userstring:
+            raise EvalError("Cross document linking not allowed for this property type.")
+        link = self.getObjectByNameOrLabel(userstring, doc)
+        if link is None:
+            raise EvalError(f"getLink() -> Object not found: {userstring}")
+        return link
+
+    def getObjectByNameOrLabel(self, nameOrLabel, doc):
+        """returns None if object is not found"""
+        retval = doc.getObject(nameOrLabel)
+        if retval:
+            return retval
+        retval = doc.getObjectsByLabel(nameOrLabel)
+        if retval:
+            return retval[0]
+        return None
     def getSelectedObjects(self, objs, label="", checkAll=True):
         """opens a dialog with objs (strings) in a checkboxed list, returns list of selected"""
         if objs:
@@ -202,6 +346,7 @@ class DynamicDataBaseCommandClass:
             "PersistentObject",
             "Placement",
             "PlacementLink",
+            "PlacementList",
             "Position",
             "Power",
             "Precision",
@@ -278,6 +423,7 @@ class DynamicDataBaseCommandClass:
         if on:
             Container(obj)
             ContainerVP(obj.ViewObject)
+            obj.Proxy.containerInstalled(obj)
         else:
             obj.Proxy = None
             obj.ViewObject.Proxy = 0
@@ -406,6 +552,7 @@ class DynamicDataSettingsCommandClass(DynamicDataBaseCommandClass):
             self.form.KeepToolbar.setChecked(self.pg.GetBool('KeepToolbar', True))
             self.form.HideQuantityData.setChecked(self.pg.GetBool('HideQuantityData', False))
             self.form.ContainerClass.setChecked(self.pg.GetBool('ContainerClass', True))
+            self.form.SupportUnnamedConstraints.setChecked(self.pg.GetBool("SupportUnnamedConstraints", True))
             self.form.CondensedToolbar.setChecked(self.pg.GetBool('CondensedToolbar', True))
             self.form.SupportViewObjectProperties.setChecked(self.pg.GetBool('SupportViewObjectProperties', False))
             self.form.AddToActiveContainer.setChecked(self.pg.GetBool('AddToActiveContainer', False))
@@ -417,6 +564,7 @@ class DynamicDataSettingsCommandClass(DynamicDataBaseCommandClass):
             self.pg.SetBool('KeepToolbar', self.form.KeepToolbar.isChecked())
             self.pg.SetBool('HideQuantityData', self.form.HideQuantityData.isChecked())
             self.pg.SetBool('ContainerClass', self.form.ContainerClass.isChecked())
+            self.pg.SetBool('SupportUnnamedConstraints', self.form.SupportUnnamedConstraints.isChecked())
             self.pg.SetBool('CondensedToolbar', self.form.CondensedToolbar.isChecked())
             self.pg.SetBool('SupportViewObjectProperties', self.form.SupportViewObjectProperties.isChecked())
             self.pg.SetBool('AddToActiveContainer', self.form.AddToActiveContainer.isChecked())
@@ -491,7 +639,2186 @@ class DynamicDataCreateObjectCommandClass(DynamicDataBaseCommandClass):
 ]
 
 #Gui.addCommand("DynamicDataCreateObject", DynamicDataCreateObjectCommandClass())
+####################################################################################
+# references
 
+class DeselectableListWidget(QtWidgets.QListWidget):
+    """QListWidget subclass to allow clearing all selections by clicking a selected item"""
+    def mousePressEvent(self, event):
+        item = self.itemAt(event.position().toPoint())
+
+        if (
+            event.button() == QtCore.Qt.LeftButton
+            and event.modifiers() == QtCore.Qt.NoModifier
+            and item is not None
+            and item.isSelected()
+            and len(self.selectedItems()) == 1
+        ):
+            self.clearSelection()
+            event.accept()
+            return
+
+        super().mousePressEvent(event)
+
+class SpecialReferencesDlg(QtWidgets.QDialog):
+
+    BLACKLISTED_PROPERTY_NAMES = ["Label", "Label2", "_ElementMapVersion", "ExpressionEngine",
+                                    "Shape", "ShapeMaterial", "Visibility", "Proxy",
+                                     "AttacherEngine", "AttacherType", "FuzzyTolerance",
+                                     "BaseFeature","AddSubShape","PreviewShape","Suppressed",
+                                     "SuppressedShape","_Body","Origin","Tip","_GroupTouched",
+                                     "AllowCompound"]
+    BLACKLISTED_OBJECT_TYPES = ["Sketcher::SketchObject", "Spreadsheet::Sheet",
+                                "App::Origin","App::Line","App::Plane", "App::Point", "App::TextDocument"]
+
+    def __init__(self, parent=None, cmd=None, existing_reference_strings=None, ref_widget=None):
+        super().__init__(parent)
+        self.cmd = cmd
+        self.ref_widget = ref_widget
+        #existing references is a list of strings,
+        #special_reference_strings in the ReferenceWidget class
+        #these are stored in special App::TextDocument objects, one per document
+        #named "DynamicDataSpecialReferences"
+        self.existing_reference_strings = existing_reference_strings or []
+        self.selectedReferences = set(existing_reference_strings or [])
+
+        self.setWindowTitle("Manage special references")
+        self.resize(900, 500)
+
+        self.setupUI()
+        self.populateObjects()
+        self.populateWatchList()
+
+    def setupUI(self):
+        layout = QtWidgets.QVBoxLayout(self)
+        splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
+
+        self.objectList = QtWidgets.QListWidget()
+        self.propertyList = DeselectableListWidget()
+        self.objectList.setSizeAdjustPolicy(
+            QtWidgets.QAbstractScrollArea.AdjustToContents)
+
+        self.propertyList.setSizeAdjustPolicy(
+            QtWidgets.QAbstractScrollArea.AdjustToContents)
+
+        self.propertyList.itemDoubleClicked.connect(self.onPropertyDoubleClicked)
+
+        self.propertyList.setSelectionMode(
+            QtWidgets.QAbstractItemView.ExtendedSelection)
+
+        self.watchWidget = QtWidgets.QWidget()
+        self.watchLayout = QtWidgets.QVBoxLayout(self.watchWidget)
+        self.help_text = """
+What are "Special" references?  These are properties, such as the Length property
+of a Pad object, that you have manually added to the references table from this
+dialog.  By default the references table only gets populated with properties from
+App::VarSet, properties from App::FeaturePython, aliases from spreadsheet, and
+contraints from sketch objects.  Generally, the variables you have created yourself
+will appear automatically in the table while others, such as the Pad.Length example
+from above, are the "Special" references you would need to add here.  If we just
+added every property from every object the table would be too cluttered and would
+not be as useful.
+
+What are "Hidden" references?  These are references you have elected to hide either
+from this dialog or from the references table dialog.  If you wish to later unhide
+a hidden reference, you can do that from this dialog simply by unchecking the check-
+box in the watchlist, which will replace this text label once it gets populated.
+Uncheck the checkbox, and then click the Update watchlist button to remove the
+hidden reference from the watchlist.  Checked items in the watchlist get added to
+the table either as Special references or as Hidden references.
+
+A special App::TextDocument object named "DynamicDataSpecialReferences" is used to
+track these special (and hidden) references.  If you delete that object it will
+clear the watchlist of all special and hidden references, but the table will still
+contain all of the default references that are automatically added to it.  You may
+directly edit that TextDocument.  Format for special references is, one per line,
+object name dot property name, e.g. dd.Height.  You can also use object label dot
+property name.  To hide an object put the minus sign in front of the object name or
+label.  For example, to hide dd.Width you would use: -dd.Width in order make it a
+Hidden type.
+
+What are "Component" types?  Some property types have component parts.  For example,
+the App::PropertyVector types have subtypes x, y, and z.  If the name of the property
+is Center, then you will see in the table 4 references: Center, Center.x, Center.y,
+and Center.z.  Center will be either a "Property" type or a "Special" type (if added
+from within this dialog) and Center.x, etc. will be a "Component" or "Special" type.
+
+In the table dialog filters section, the Special and Hidden checkboxes have top
+priority over the document and object filters and are filtered independently of those
+other filters.  This allows you to hide the document and/or object, but still view
+the specially filtered references in those documents / objects.
+
+"""
+        self.watchLabel = QtWidgets.QLabel("<special references go here>")
+        self.watchLayout.addWidget(self.watchLabel)
+        self.watchLayout.setContentsMargins(2, 2, 2, 2)
+        self.watchLayout.setAlignment(QtCore.Qt.AlignTop)
+
+        self.watchScroll = QtWidgets.QScrollArea()
+        self.watchScroll.setWidgetResizable(True)
+        self.watchScroll.setWidget(self.watchWidget)
+
+        splitter.addWidget(self.objectList)
+        splitter.addWidget(self.propertyList)
+        splitter.addWidget(self.watchScroll)
+
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(2, 2)
+
+        layout.addWidget(splitter)
+
+        self.applyButton = QtWidgets.QPushButton("Update watchlist")
+        self.applyButton.clicked.connect(self.onApply)
+        self.applyButton.setToolTip("Adds selected properties to the watchlist as special references\n"
+                                    "and removes any unchecked references from the watchlist.  Use\n"
+                                     "this to remove hidden references so they are no longer hidden.")
+
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok |
+                                            QtWidgets.QDialogButtonBox.Cancel)
+
+        buttons.accepted.connect(self.onAccept)
+        buttons.rejected.connect(self.reject)
+
+        buttonLayout = QtWidgets.QHBoxLayout()
+        buttonLayout.addWidget(buttons)
+        buttonLayout.addStretch()
+        buttonLayout.addWidget(self.applyButton)
+        self.menuButton = QtWidgets.QToolButton()
+        self.menuButton.setText("Menu... ")
+        self.menuButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.referencesMenu = QtWidgets.QMenu(self.menuButton)
+        self.menuButton.setMenu(self.referencesMenu)
+
+        self.referencesMenu.addAction("Hide selected", self.hideSelected)
+        self.referencesMenu.addSeparator()
+        self.referencesMenu.addAction("Check all", self.checkAll)
+        self.referencesMenu.addAction("Uncheck all", self.uncheckAll)
+        self.referencesMenu.addSeparator()
+        self.referencesMenu.addAction("Show help text", lambda: self.ref_widget.showHelpText(self.help_text))
+
+        buttonLayout.addWidget(self.menuButton)
+        layout.addLayout(buttonLayout)
+
+        self.objectList.currentItemChanged.connect(self.onObjectChanged)
+
+    #menu button
+    def hideSelected(self):
+        items = self.propertyList.selectedItems()
+        prop_names = [item.text() for item in items]
+        doc_objs = self.objectList.selectedItems()
+        if not doc_objs:
+            return
+        doc_obj = doc_objs[0].text() #e.g. birdhouse#dd
+        toRemove = []
+        for prop_name in prop_names:
+            refstring = f"{doc_obj}.{prop_name}"
+            if refstring in self.selectedReferences:
+                toRemove.append(refstring)
+            self.selectedReferences.add(refstring.replace("#","#-"))
+            self.populateWatchList()
+        for tr in toRemove:
+            self.selectedReferences.remove(tr)
+
+    def checkAll(self):
+        checkboxes = self.findChildren(QtWidgets.QCheckBox)
+        for checkbox in checkboxes:
+            checkbox.setChecked(True)
+
+    def uncheckAll(self):
+        checkboxes = self.findChildren(QtWidgets.QCheckBox)
+        for checkbox in checkboxes:
+            checkbox.setChecked(False)
+
+    def onPropertyDoubleClicked(self, item):
+        reference = item.data(QtCore.Qt.UserRole)
+        self.selectedReferences.add(reference)
+        self.populateWatchList()
+
+    def populateObjects(self):
+        for doc_name in FreeCAD.listDocuments():
+            doc = FreeCAD.getDocument(doc_name)
+            for obj in doc.Objects:
+                if obj.TypeId in self.BLACKLISTED_OBJECT_TYPES:
+                    continue
+                item = QtWidgets.QListWidgetItem(f"{doc_name}#{obj.Label}")
+                item.setData(QtCore.Qt.UserRole, (doc_name, obj.Name))
+                self.objectList.addItem(item)
+        if self.objectList.count():
+            self.objectList.setCurrentRow(0)
+
+    def onObjectChanged(self, current, previous):
+        self.propertyList.clear()
+        if current is None:
+            return
+        doc_name, obj_name = current.data(QtCore.Qt.UserRole)
+        doc = FreeCAD.getDocument(doc_name)
+        obj = doc.getObject(obj_name) if doc else None
+        if obj is None:
+            return
+        for prop in obj.PropertiesList:
+            if prop in self.BLACKLISTED_PROPERTY_NAMES:
+                continue
+            if prop.endswith("_"):
+                continue
+            #subprops might be full props, too, because the paths returned
+            #are a list of components or a singleton list of the original prop
+            #e.g. a Vector property returns [Vector, Vector.x, Vector.y, Vector.z]
+            #but a Float property returns [Float]
+            subprops = self.ref_widget.getPropertyPaths(obj, prop)
+
+            for subprop in subprops:
+                reference = f"{doc_name}#{obj_name}.{subprop}"
+                item = QtWidgets.QListWidgetItem(subprop)
+                item.setData(QtCore.Qt.UserRole, reference)
+                item.setSelected(reference in self.selectedReferences)
+                self.propertyList.addItem(item)
+
+    def onAccept(self):
+        self.onApply()
+        self.special_reference_strings = sorted(self.selectedReferences)
+        self.accept()
+
+    def onApply(self):
+        """just adds selected properties to the watch list"""
+        for i in range(self.propertyList.count()):
+            item = self.propertyList.item(i)
+            if item.isSelected():
+                self.selectedReferences.add(item.data(QtCore.Qt.UserRole))
+        self.populateWatchList()
+
+    def populateWatchList(self):
+        while self.watchLayout.count():
+            item = self.watchLayout.takeAt(0)
+            if item.widget() and item.widget() != self.watchLabel:
+                item.widget().deleteLater()
+            self.watchLabel.setVisible(True)
+        for reference in sorted(self.selectedReferences):
+            doc_name, obj_prop = reference.split("#", 1)
+            obj_name, prop_name = obj_prop.split(".", 1)
+            doc = FreeCAD.getDocument(doc_name)
+            obj = doc.getObject(obj_name) if doc else None
+            object_label = obj.Label if obj else obj_name
+            xtra = "  (Special)" if not "-" in reference else "  (Hidden)"
+            checkbox = QtWidgets.QCheckBox(f"{doc_name}#{object_label}.{prop_name}{xtra}")
+            checkbox.setChecked(True)
+            checkbox.setProperty("reference", reference)
+            checkbox.toggled.connect(self.onWatchChanged)
+            self.watchLayout.addWidget(checkbox)
+            self.watchLabel.setVisible(False)
+
+    def onWatchChanged(self, checked):
+        checkbox = self.sender()
+        reference = checkbox.property("reference")
+        if checked:
+            self.selectedReferences.add(reference)
+        else:
+            self.selectedReferences.discard(reference)
+
+        #keep the current object's property selection synchronized.
+        for i in range(self.propertyList.count()):
+            item = self.propertyList.item(i)
+            if item.data(QtCore.Qt.UserRole) == reference:
+                item.setSelected(checked)
+                break
+################################################################################
+
+class ReferencesWidget(QtWidgets.QWidget):
+    def __init__(self, parent=None, filter_state=None, cmd=None):
+        super().__init__(parent)
+        self.filter_state = filter_state
+        self.NAME_COLUMN = 0
+        self.VALUE_COLUMN = 1
+        self.EXPRESSION_COLUMN = 2
+        self.cmd = cmd
+        self.references = [] #list of dictionaries
+        self.special_references = [] #list of dictionaries of special references
+        self.special_reference_strings = [] #held in various TextDocuments
+                                            #"DynamicDataSpecialReferences"
+        pg = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/DynamicData")
+        self.supportUnnamedConstraints = pg.GetBool("SupportUnnamedConstraints", True)
+        self.updateReferences()
+
+        self.mainLayout = QtWidgets.QVBoxLayout(self)
+        self.mainLayout.setContentsMargins(6, 6, 6, 6)
+
+        #toolbar
+
+        self.toolbarLayout = QtWidgets.QHBoxLayout()
+
+        self.filterButton = QtWidgets.QCheckBox("Filters")
+        self.filterButton.setCheckable(True)
+        self.filterButton.setChecked(False)
+        self.filterButton.toggled.connect(self.toggleFilters)
+
+        self.toolbarLayout.addWidget(self.filterButton)
+
+        self.specialButton = QtWidgets.QPushButton("Special references...")
+        self.specialButton.clicked.connect(self.specialButtonClicked)
+        self.toolbarLayout.addWidget(self.specialButton)
+
+        self.hideButton = QtWidgets.QPushButton("Hide selected rows")
+        self.hideButton.clicked.connect(self.hideButtonClicked)
+        self.toolbarLayout.addWidget(self.hideButton)
+
+        self.menuButton = QtWidgets.QToolButton()
+        self.toolbarLayout.addWidget(self.menuButton)
+        self.menuButton.setText("Menu... ")
+        self.menuButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.referencesMenu = QtWidgets.QMenu(self.menuButton)
+        self.menuButton.setMenu(self.referencesMenu)
+
+        self.referencesMenu.addAction("Hide selected", self.hideButtonClicked)
+        self.referencesMenu.addAction("Unhide selected", self.unhideSelected)
+        self.referencesMenu.addAction("Send selected to report view (CSV)", self.toCSV)
+        self.referencesMenu.addAction("Send selected to report view (detailed)", self.detailed)
+
+        self.help_text = """
+What are references?  References are properties, aliases, and named constraints in
+open documents.  If type is "Alias" it means it came from a spreadsheet object.  If
+type is "Constraint" it means it came from a Sketch object.  If type is "Property"
+it is a dynamic property that came from a dd object (or other of the same object
+type of App::FeaturePython) or a VarSet object.  If type is "Special" it means it
+was specially added to the references table by the user in the Special references
+dialog.  If type is "Source" it means it's a reference that is the source object of
+some dependency based on a bound expression that wasn't already included as one of
+the other types listed above.  "Hidden" types are those that the user has hidden
+using the Hide selected button here or in the Special references dialog.  Note that
+Hidden and Source reference types are filtered independently of other filters.
+
+Double click the value field to edit the value unless there is an expression already
+set for the reference, in which case the value field will be readonly.  Also, aliases
+can only be edited via the expression field, so their value field is always readonly.
+
+The tooltips for the name fields show the dependencies that are using this reference.
+The tooltips for the other fields sometimes include some useful unit conversions.
+
+"""
+        self.referencesMenu.addAction("Show help text", lambda: self.showHelpText(self.help_text))
+        self.toolbarLayout.addStretch()
+        self.mainLayout.addLayout(self.toolbarLayout)
+
+        #filters
+
+        self.filterWidget = QtWidgets.QWidget()
+        self.filterLayout = QtWidgets.QHBoxLayout(self.filterWidget)
+        self.filterLayout.setContentsMargins(0, 0, 0, 0)
+
+        self.typeGroup = None
+        self.documentGroup = None
+        self.objectGroup = None
+        self.createFilterGroups()
+
+        #splitter
+
+        self.splitter = QtWidgets.QSplitter(QtCore.Qt.Vertical)
+        self.splitter.addWidget(self.filterWidget)
+        self.filterWidget.hide()
+
+        #table
+
+        self.table = QtWidgets.QTableView()
+        self.table.doubleClicked.connect(self.onItemDoubleClicked)
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.SelectedClicked)
+        self.table.verticalHeader().hide()
+        self.table.setSortingEnabled(True)
+        self.splitter.addWidget(self.table)
+
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+
+        self.mainLayout.addWidget(self.splitter)
+
+        self.table.setAlternatingRowColors(True)
+        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+
+        self.table.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeToContents)
+        header.setStretchLastSection(False)
+
+        self.model = QtGui.QStandardItemModel(self)
+        self.model.itemChanged.connect(self.onItemChanged)
+        self.headers = ["Name", "Value", "Expression","Object", "Document", "Type",]
+        self.model.setHorizontalHeaderLabels(self.headers)
+
+        self.table.setModel(self.model)
+
+        header.setSectionResizeMode(self.VALUE_COLUMN, QtWidgets.QHeaderView.Interactive)
+        self.table.setColumnWidth(self.VALUE_COLUMN, 180)
+        header.setSectionResizeMode(self.EXPRESSION_COLUMN, QtWidgets.QHeaderView.Interactive)
+        self.table.setColumnWidth(self.EXPRESSION_COLUMN, 180)
+        self.applyFilters()
+        self.table.sortByColumn(0, QtCore.Qt.AscendingOrder)
+
+    def showHelpText(self, txt):
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle("References help")
+        dlg.resize(600, 450)
+
+        layout = QtWidgets.QVBoxLayout(dlg)
+        browser = QtWidgets.QTextBrowser(dlg)
+        browser.setText(txt)
+        layout.addWidget(browser)
+
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close,
+                                                parent=dlg)
+        buttons.rejected.connect(dlg.reject)
+        layout.addWidget(buttons)
+
+        dlg.exec()
+    # --------------------------------------------------
+    # Filter groups
+    # --------------------------------------------------
+
+    def createFilterGroups(self):
+
+        types = {}
+        documents = {}
+        objects = {}
+
+        for ref_dict in self.references:
+            if not ref_dict:
+                continue
+
+            # Type
+            key = ref_dict["type_filter_key"]
+            types[key] = ref_dict["type"]
+
+            # Document
+            key = ref_dict["document_filter_key"]
+            documents[key] = self.getDisplayName(ref_dict["document"])
+
+            # Object
+            key = ref_dict["object_filter_key"]
+            objects[key] = self.getDisplayName(ref_dict["object"])
+
+        self.typeGroup = self.createFilterGroup("Type",
+                        [(label, key) for key, label in types.items()])
+
+        self.documentGroup = self.createFilterGroup("Document",
+                        [(label, key) for key, label in documents.items()])
+
+        self.objectGroup = self.createFilterGroup("Object",
+                        [(label, key) for key, label in objects.items()])
+
+        self.filterLayout.addWidget(self.typeGroup)
+        self.filterLayout.addWidget(self.documentGroup)
+        self.filterLayout.addWidget(self.objectGroup)
+
+        self.pruneFilterState()
+
+        for group_scroll in (self.typeGroup, self.documentGroup, self.objectGroup):
+            self.updateAllCheckbox(group_scroll.group)
+
+    def getDisplayName(self, value):
+        if value is None:
+            return ""
+        if isinstance(value, str):
+            return value
+        return getattr(value, "Label", str(value))
+
+    def clearFilterGroups(self):
+
+        for group_scroll in (self.typeGroup, self.documentGroup, self.objectGroup):
+            self.filterLayout.removeWidget(group_scroll)
+            group_scroll.deleteLater()
+
+        self.typeGroup = None
+        self.documentGroup = None
+        self.objectGroup = None
+
+    def rebuild(self):
+        self.updateReferences()
+        self.clearFilterGroups()
+        self.createFilterGroups()
+        self.applyFilters() #rebuilds table
+
+    def createFilterGroup(self, title, items):
+        group = QtWidgets.QGroupBox(title)
+        layout = QtWidgets.QVBoxLayout(group)
+        group.allCheckbox = QtWidgets.QCheckBox("All")
+        group.allCheckbox.setChecked(True)
+        layout.addWidget(group.allCheckbox)
+        group.checkboxes = []
+
+        for item in items:
+            label, filter_key = item
+            checkbox = QtWidgets.QCheckBox(label)
+            checkbox.setObjectName(f"{label}_checkbox")
+            checkbox.setProperty("filter_key", filter_key)
+            checkbox.setChecked(filter_key not in self.filter_state)
+
+            layout.addWidget(checkbox)
+            group.checkboxes.append(checkbox)
+            checkbox.toggled.connect(lambda checked, g=group, cb=checkbox:
+                                self.onFilterChanged(g, cb, checked))
+
+        group.allCheckbox.toggled.connect(lambda checked, g=group:
+                                self.setGroupChecks(g, checked))
+
+        layout.addStretch()
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidget(group)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        scroll.group = group
+        return scroll
+
+    def setGroupChecks(self, group, checked):
+        for checkbox in group.checkboxes:
+            checkbox.blockSignals(True)
+            checkbox.setChecked(checked)
+            checkbox.blockSignals(False)
+            filter_key = checkbox.property("filter_key")
+            if checked:
+                self.filter_state.discard(filter_key)
+            else:
+                self.filter_state.add(filter_key)
+
+        self.applyFilters()
+
+    def updateAllCheckbox(self, group):
+        allChecked = all(checkbox.isChecked() for checkbox in group.checkboxes)
+        group.allCheckbox.blockSignals(True)
+        group.allCheckbox.setChecked(allChecked)
+        group.allCheckbox.blockSignals(False)
+
+    def onFilterChanged(self, group, checkbox, checked):
+        filter_key = checkbox.property("filter_key")
+        if checked:
+            self.filter_state.discard(filter_key)
+        else:
+            self.filter_state.add(filter_key)
+
+        self.updateAllCheckbox(group)
+        self.applyFilters()
+
+    def toggleFilters(self, visible):
+        self.filterWidget.setVisible(visible)
+
+    def pruneFilterState(self):
+        available_keys = set()
+
+        for group_scroll in (self.typeGroup, self.documentGroup, self.objectGroup):
+            for checkbox in group_scroll.group.checkboxes:
+                available_keys.add(checkbox.property("filter_key"))
+
+        self.filter_state.intersection_update(available_keys)
+
+    # --------------------------------------------------
+    # Reference dictionary
+    # --------------------------------------------------
+
+    def makeDictionary(
+        self,
+        name=None,
+        ref_type=None,
+        document=None,
+        obj=None,
+        value=None,
+        expression=None,
+        dependencies=None
+    ):
+        """dependencies will be a list of tuples, each tuple consisting of an object and
+        a list of tuples, each of these tuples being the property name and expression
+        referencing this property/alias/constraint
+
+        example: the property dd.Length is referenced by a sketch's named constraint 'Length',
+        and by a spreadsheet's alias named 'int_times_length' and twice by a Part::Box in its
+        'Length' property and a custom property added to it named 'Volume':
+
+        [
+        (<Sketcher::SketchObject>,[('Length','dd.Length']),
+        (<Sheet Object>, ['(int_times_length','dd.Length * row_1_col_a']),
+        (<Part::Box>, [('Length','dd.Length'), ('Volume','dd.Length * Height * Width')])
+        ]
+
+        Note: if the expression is to be parsed with obj.evalExpression(), then obj needs to be
+        the dependent object because some of the references are local to that object.  In the example
+        above Height and Width are properties of the Box, so the dd object will not be able to
+        successfully evaluate 'dd.Length * Height * Width', but Box will be able to.
+
+        """
+        document_key = document.Name
+        object_key = obj.Name
+
+        ref_dict = {
+            "type": ref_type,
+            "document": document,
+            "object": obj,
+            "name": name,
+            "value": value,
+            "expression": expression,
+            "dependencies": (dependencies if dependencies is not None else []),
+            "document_key": document_key,
+            "object_key": object_key,
+            "type_filter_key": f"type:{ref_type}",
+            "document_filter_key": (f"document:{document_key}"),
+            "filter_key": (f"{document_key}#{object_key}.{name}"),
+            "object_filter_key": (f"object:{document_key}#{object_key}")
+        }
+
+        return ref_dict
+
+    def updateTextDocuments(self):
+        """Create/update TextDocument objects in open documents with the
+        list of strings holding all special references.  This writes the documents
+
+        We fully qualify the reference_strings in memory with the document names
+        and # pound symbol as in docname#objname.propname, but in the text documents
+        we do not include the document name, so the form there is objname.propname
+        note that we don't need the docname there since only objects in the document
+        are going to be in the text document, each document getting its own textdoc
+
+        The main purpose is to allow unnamed documents to work and not breaking the
+        references after saving with a different filename.
+
+        """
+        doc_names = FreeCAD.listDocuments()
+
+        for doc_name in doc_names:
+            doc = FreeCAD.getDocument(doc_name)
+
+            refs = [sr_string for sr_string in self.special_reference_strings
+                if sr_string.startswith(f"{doc.Name}#")]
+
+            td = doc.getObject("DynamicDataSpecialReferences")
+            if not refs:
+                if td:
+                    doc.removeObject("DynamicDataSpecialReferences")
+            else:
+                if not td:
+                    td = doc.addObject("App::TextDocument","DynamicDataSpecialReferences")
+
+                #strip refs of filename# bit, leaving only objname.propname
+                #each document gets its own TextDocument, so no need to fully resolve doc name
+                stripped_refs = [ref.partition("#")[2] for ref in refs]
+                td.Text = "\n".join(stripped_refs)
+            doc.recompute()
+
+    def toCSV(self):
+        """send selected rows from the table to the report view in csv format"""
+        pg = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/Spreadsheet")
+        separator = pg.GetString("ImportExportDelimiter","tab")
+        separator = "\t" if separator == "tab" else separator
+        rows = sorted(self.table.selectionModel().selectedRows(),
+                        key=lambda index: index.row())
+        csv = ""
+        for h in self.headers:
+            csv += f"{h}{separator}"
+        csv = f"{csv[:-1]}\n"
+
+        for index in rows:
+            ref_dict = self.table.model().data(index, QtCore.Qt.UserRole)
+            for ii in range(0, len(self.headers)):
+                text = self.table.model().data(index.siblingAtColumn(ii),
+                                QtCore.Qt.ItemDataRole.DisplayRole) or ""
+                if text.startswith("create(") or text.startswith("list(") \
+                            or text.startswith("tuple("):
+                    text = "=" + text
+                csv += f"{text}{separator}"
+            csv = f"{csv[:-1]}\n"
+        FreeCAD.Console.PrintMessage(f"\n{csv}")
+
+    def detailed(self):
+        """send selected rows from the table to the report view in a detailed
+           printable format"""
+        rows = sorted(self.table.selectionModel().selectedRows(),
+                        key=lambda index: index.row())
+        model = self.table.model()
+        msg = "\n"
+        for index in rows:
+            ref_dict = self.table.model().data(index, QtCore.Qt.UserRole)
+            name = ref_dict["name"]
+            value = ref_dict["value"]
+            formatted_string = self.formatValue(ref_dict)
+            value_string = str(value)
+            doc = ref_dict["document"]
+            obj = ref_dict["object"]
+            expression = ref_dict["expression"]
+            ref_type = ref_dict["type"]
+            dependencies = self.dependenciesToTipString(ref_dict)
+            conversions = self.getValueAs(value)
+            ptype = obj.getTypeIdOfProperty(name) if hasattr(obj, "getTypeIdOfProperty") \
+                    and hasattr(obj, name) else None
+
+            msg += f"Name: {name}, Object: {obj.Label}, Document: {doc.Name},\n"
+            msg += f"Value: {value_string}, Formatted: {formatted_string}, Ref type: {ref_type}\n"
+            msg += f"Expression: {expression}\n" if expression else ""
+            msg += f"Property type: {ptype}\n" if ptype else ""
+            msg += f"{conversions}\n"
+            msg += f"{dependencies}\n" if dependencies else ""
+            msg += "\n"
+
+        FreeCAD.Console.PrintMessage(msg)
+
+    def unhideSelected(self):
+        rows = sorted(self.table.selectionModel().selectedRows(),
+                        key=lambda index: index.row())
+
+        model = self.table.model()
+        removed = []
+        for index in rows:
+            docName = model.data(index.siblingAtColumn(4))
+            ref_dict = self.table.model().data(index, QtCore.Qt.UserRole)
+            srs_hidden = f"{docName}#-{ref_dict["object"].Name}.{ref_dict["name"]}"
+            srs = srs_hidden.replace("-","")
+            if srs_hidden in self.special_reference_strings:
+                self.special_reference_strings.remove(srs_hidden)
+                removed.append(srs_hidden)
+                if ref_dict["type"] == "Special":
+                    self.special_reference_strings.append(srs)
+
+            else:
+                FreeCAD.Console.PrintMessage(f"DD references: {srs_hidden} not found in special reference strings.\n")
+
+        if removed:
+            self.special_reference_strings = list(set(self.special_reference_strings))
+            self.updateTextDocuments()
+            self.updateReferences()
+            self.applyFilters()
+            FreeCAD.Console.PrintMessage(f"DD references: removed {removed} from hidden.")
+
+
+    def hideButtonClicked(self, checked=False):
+        rows = sorted(self.table.selectionModel().selectedRows(),
+                        key=lambda index: index.row())
+
+        model = self.table.model()
+
+        for index in rows:
+            # name = model.data(index.siblingAtColumn(0))
+            # value = model.data(index.siblingAtColumn(1))
+            # expression = model.data(index.siblingAtColumn(2))
+            # objLabel = model.data(index.siblingAtColumn(3))
+            docName = model.data(index.siblingAtColumn(4))
+            # refType = model.data(index.siblingAtColumn(5))
+            ref_dict = self.table.model().data(index, QtCore.Qt.UserRole)
+            if ref_dict["name"].startswith("Constraints["):
+                FreeCAD.Console.PrintNotification(f"DD: Not hiding {ref_dict['name']}, cannot hide unnamed constraints.  Turn them off in settings and restart the references widget to disable them.\n")
+                continue
+
+            srs_hidden = f"{docName}#-{ref_dict["object"].Name}.{ref_dict["name"]}"
+            srs = srs_hidden.replace("-","")
+            if srs in self.special_reference_strings:
+                self.special_reference_strings[special_reference_strings.index(srs)] = srs_hidden
+            else:
+                self.special_reference_strings.append(srs_hidden)
+            self.special_reference_strings = list(set(self.special_reference_strings))
+
+
+        self.updateTextDocuments()
+        self.updateReferences()
+        self.applyFilters()
+        #allow some time for the Hidden checkbox to be created, and then ensure it is unchecked
+        QtCore.QTimer.singleShot(2000, lambda:
+                self.findChild(QtWidgets.QCheckBox,"Hidden_checkbox").setChecked(False))
+
+    def specialButtonClicked(self, checked=False):
+        dlg = SpecialReferencesDlg(parent=self, cmd=self.cmd,
+             existing_reference_strings=self.special_reference_strings, ref_widget=self)
+
+        if dlg.exec():
+            if bool(sorted(dlg.selectedReferences) !=
+                    sorted(self.special_reference_strings)):
+
+                self.special_reference_strings = dlg.selectedReferences
+                self.updateTextDocuments()
+                self.updateReferences()
+
+    def getPropDict(self, obj, name, requireDependencies=False):
+        if not hasattr(obj, name.split(".", 1)[0]):
+            return None
+        value = obj.evalExpression(name)
+        expression = ""
+        expr_eng = obj.ExpressionEngine
+        for expr in expr_eng: # tuple in the form of (prop_name, expression)
+            if name == expr[0] or f".{name}" == expr[0]:
+                expression = expr[1]
+                break
+        dependencies = [(o, self.isDependencyLinkedToThisProperty(obj, name, o))
+            for o in obj.InList + [obj] if self.isDependencyLinkedToThisProperty(obj, name, o)]
+        if "." in name:
+            type_string = "Component"
+        else:
+            type_string = "Property"
+        if not dependencies and requireDependencies:
+            return None
+        return self.makeDictionary(name, type_string, obj.Document, obj, value, expression, dependencies)
+
+    def getPropertyPaths(self, obj, prop):
+        """Expand compound properties into individual reference paths."""
+        type_id = obj.getTypeIdOfProperty(prop)
+        paths = {
+            "App::PropertyVector": ["x", "y", "z"],
+            "App::PropertyVectorDistance": ["x", "y", "z"],
+            "App::PropertyDirection": ["x", "y", "z"],
+            "App::PropertyPosition": ["x", "y", "z"],
+            "App::PropertyPlacement": [
+                "Base.x", "Base.y", "Base.z","Rotation.Angle", "Rotation.Axis.x",
+                "Rotation.Axis.y", "Rotation.Axis.z", "Rotation.Q"],
+            "App::PropertyRotation": ["Angle", "Axis.x", "Axis.y", "Axis.z","Q"],
+            "App::PropertyMatrix": ["A11", "A12", "A13", "A14",
+                                    "A21", "A22", "A23", "A24",
+                                    "A31", "A32", "A33", "A34",
+                                    "A41", "A42", "A43", "A44"],}
+
+        if type_id in paths:
+            return [prop]+[f"{prop}.{path}" for path in paths[type_id]]
+
+        return [prop]
+
+    def getValueAs(self, quantity):
+        """here we create unit conversions to go into tooltips, which we
+        return as a newline delimited string, e.g. "25.4 mm\n1.0 in\n" """
+
+        def fahr(): return (quantity.Value - 273.15) * 9 / 5 + 32
+        def cel(): return quantity.Value - 273.15
+        def toDMS(value): #degree, minutes, seconds for angles
+            sign = "-" if value < 0 else ""
+            total_seconds = round(abs(value) * 3600, 6)
+            degrees, remainder = divmod(total_seconds, 3600)
+            minutes, seconds = divmod(remainder, 60)
+            return f"{sign}{int(degrees)}° {int(minutes)}' {seconds:.6f}\""
+
+        if not hasattr(quantity,"Unit"):
+            return ""
+        unitType = quantity.Unit.Type
+        try:
+            unitString = quantity.UserString.split(" ",1)[1]
+        except IndexError:
+            unitString = quantity.UserString
+
+        units = {
+            "Acceleration": ["mm/s^2", "m/s^2", "ft/s^2", "in/s^2", "mph/s", "mph/h", "ft/min/s", {"g": lambda: quantity.Value / 9806.65}],
+            "AmountOfSubstance": ["mmol", "mol"],
+            "Angle": ["deg", "rad", "gon", {"DMS": lambda: toDMS(quantity.Value)}],
+            "Area": ["in^2", "mm^2", "m^2", "km^2", "ft^2","yd^2", "mi^2",
+                        {"acre": lambda: quantity.Value / 4046856422.4},
+                        {"hectare": lambda: quantity.Value / 100000000},
+                        {"square rod": lambda: quantity.Value / 25529258.4}],
+            "CurrentDensity": ["A/mm^2", "A/cm^2", "A/m^2"],
+            "Density": ["kg/m^3", "g/cm^3", "g/mm^3"],
+            "DissipationRate": ["W/kg"],
+            "DynamicViscosity": ["Pa*s", "MPa*s"],
+            "ElectricCharge": ["C"],
+            "ElectricCurrent": ["mA", "A", "kA", "MA"],
+            "ElectricPotential": ["mV", "V", "kV"],
+            "ElectricalCapacitance": ["pF", "nF", "uF", "mF", "F"],
+            "ElectricalConductance": ["uS", "mS", "S", "kS", "MS"],
+            "ElectricalConductivity": ["uS/mm", "mS/mm", "S/mm", "kS/mm", "MS/mm"],
+            "ElectricalInductance": ["nH", "uH", "mH", "H"],
+            "ElectricalResistance": ["Ohm", "kOhm", "MOhm"],
+            "Force": ["mN", "N", "kN", "MN", "lbf"],
+            "Frequency": ["Hz", "kHz", "MHz", "GHz", "THz", {"CPM / BPM": lambda: quantity.Value * 60}],
+            "HeatFlux": ["W/m^2"],
+            "InverseArea": ["1/m^2", "1/mm^2", "km/l",
+                            {"MPG (US)": lambda: quantity.Value * 3785411.784 / 1609344},
+                            {"MPG (Imperial)": lambda: quantity.Value * 4546090 / 1609344}],
+            "InverseLength": ["1/m", "1/mm"],
+            "InverseVolume": ["1/m^3", "1/mm^3"],
+            "KinematicViscosity": ["mm^2/s", "m^2/s"],
+            "Length": ["nm", "um", "mm", "cm", "m", "km", "thou", "in", "ft", "yd", "mi",
+                        {"rod":lambda: quantity.Value / 5029.2}],
+            "LuminousIntensity": ["cd"],
+            "MagneticFieldStrength": ["A/m"],
+            "MagneticFlux": ["Wb"],
+            "MagneticFluxDensity": ["G", "T"],
+            "Mass": ["ug", "mg", "g", "kg", "t", "oz", "lbm", "st",
+                        {"US cwt": lambda: quantity.Value / 45.359237},
+                        {"Imperial cwt": lambda: quantity.Value / 50.80234544},
+                        {"US short ton": lambda: quantity.Value / 907.18474},
+                        {"Imperial long ton": lambda: quantity.Value / 1016.0469088}],
+            "Moment": ["mJ", "J", "kJ", "eV", "keV", "MeV", "kWh", "Ws", "VAs", "CV", "cal", "kcal","N*m"],
+            "Power": ["W", "kW", {"mW": lambda: quantity.Value / 1e3},
+                        {"MW": lambda: quantity.Value / 1e12},
+                        {"GW": lambda: quantity.Value / 1e15},
+                        {"hp": lambda: quantity.Value / (745.699872 * 1e6)},
+                        {"PS": lambda: quantity.Value / (735.49875 * 1e6)},
+                        {"BTU/h": lambda: quantity.Value / 293071.07},
+                        {"ton (refrigeration)": lambda: quantity.Value / (3516.85284 * 1e6)}],
+            "Pressure": ["Pa", "kPa", "MPa", "GPa", "uTorr", "mTorr", "Torr", "psi", "ksi",
+                            {"Blood pressure (mmHg)": lambda: quantity.Value / 0.133322387415},
+                            "lbf/in^2", "N/mm^2"],
+            "SpecificEnergy": ["J/kg", "kJ/kg"],
+            "SpecificHeat": ["J/(kg*K)", "kJ/(kg*K)", "J/(g*K)", {"BTU/(lbm*°F)": lambda: quantity.Value / 4186800000}],
+            "Stiffness": ["N/m", "kN/m", "lbf/in","lbf/ft"],
+            "Temperature": ["uK", "mK", "K", {"°F": fahr}, {"°C": cel}],
+            "ThermalConductivity": ["W/(m*K)", {"BTU/(h*ft*°F)": lambda: quantity.Value / 1.730735}],
+            "ThermalExpansionCoefficient": ["1/K",{"1/°C": lambda: quantity.Value},
+                                            {"1/°F": lambda: quantity.Value / 1.8}],
+            "ThermalTransferCoefficient": ["W/(m^2*K)", {"BTU/(h*ft^2*°F)": lambda: quantity.Value / 5.678263341}],
+            "TimeSpan": ["s", "min", "h", {"days":lambda: quantity.Value / 60 / 60 / 24},
+                                        {"years":lambda: quantity.Value / 31557600 }],
+            "Velocity": ["mph", "km/h", "mm/s", "m/s", "in/s", "ft/s"],
+            "Volume": ["ml", "l", "cft", "mm^3", "in^3",
+                        {"US tsp": lambda: quantity.Value / 4928.92159375},
+                        {"US tbsp": lambda: quantity.Value / 14786.76478125},
+                        {"US fl oz": lambda: quantity.Value / 29573.5295625},
+                        {"US cup": lambda: quantity.Value / 236588.2365},
+                        {"US pint": lambda: quantity.Value / 473176.473},
+                        {"US quart": lambda: quantity.Value / 946352.946},
+                        {"US gal": lambda: quantity.Value / 3785411.784},
+                        {"Imperial gal": lambda: quantity.Value / 4546090},
+                        {"bbl (oil)": lambda: quantity.Value / 158987294.928},
+                        {"yd^3": lambda: quantity.Value / 764554857.984},
+                        {"acre-ft": lambda: quantity.Value / 1233481837000}],
+            "VolumeFlowRate": ["mm^3/s", "ml/s", "l/s", "m^3/s", "l/min",{"US GPM": lambda: quantity.Value * 60 / 3785411.784,},
+                                                                {"Imperial GPM": lambda: quantity.Value * 60 / 4546090}],
+            "deg/s": ["deg/s","rad/s",{"RPM":lambda: quantity.Value / 360 * 60}], #angular velocity
+            "kg/mm": ["kg/m","lbm/ft"], #linear density
+            "deg/s^2": ["rad/s^2",{"RPM/s": lambda: quantity.Value / 6}], #angular acceleration
+        }
+        if not unitType in units:
+            unitType = unitString
+        ret = f"{unitType}: useful conversions:\n"
+        if unitType in units:
+            for unit in units[unitType]:
+                if isinstance(unit, dict):
+                    for k,v in unit.items():
+                        ret += f"   {v()} {k} (unsupported unit)\n"
+                else:
+                    try:
+                        ret += f"   {quantity.getValueAs(unit)} {unit}\n"
+                    except Exception as exc:
+                        FreeCAD.Console.PrintCritical(f"{exc}: {unit} {unitType}\n")
+                        continue
+        else:
+
+            return f"No supported conversions for {unitString}\n"
+        return ret
+
+    def getPropertyReferences(self):
+        """dynamic properties from App::FeaturePyton objects and VarSet objects only here"""
+        docs = FreeCAD.listDocuments()
+        objs = [o for doc in docs for o in FreeCAD.getDocument(doc).Objects
+            if bool(o.isDerivedFrom("App::FeaturePython") or o.isDerivedFrom("App::VarSet"))]
+
+        props = [(o, path) for o in objs for p in o.PropertiesList
+            if self.cmd.isDynamic(o, p) for path in self.getPropertyPaths(o, p)]
+
+        prop_dicts = []
+        for obj, name in props:
+            prop_dict = self.getPropDict(obj, name)
+            if prop_dict:
+                prop_dicts.append(prop_dict)
+
+        return prop_dicts
+
+    def getConstraints(self, sketch):
+        supportNonDriving = True
+        constraints=[]
+        for ii,con in enumerate(sketch.Constraints):
+            if bool(not con.Name and not self.supportUnnamedConstraints) or con.Name[-1:]=='_':
+                continue
+            if not con.Driving and not supportNonDriving:
+                continue
+            conName = f"Constraints.{con.Name}" if con.Name else f"Constraints[{ii}]"
+            expr = self.getSketchExpression(sketch, con.Name) if con.Name else \
+                                self.getSketchExpression(sketch, f"{conName}")
+            value = sketch.evalExpression(conName)
+            if not hasattr(value,"Unit") or value.Unit.Type != "Length":
+                continue
+            # print(f"expr = {expr}, sketch.Label = {sketch.Label}, con.Name = {con.Name}")
+            constraints.append({'expression': expr, 'constraintName': \
+                            conName.replace("Constraints.",""), 'value': value,\
+                            'constraintType':con.Type,'sketchLabel':sketch.Label, \
+                            'sketch':sketch, 'driving': con.Driving})
+        return constraints
+
+    def getSketchDict(self, sketch, con, requireDependencies=False):
+        propertyType = "Length"
+        value = con['value']
+        obj = con['sketch']
+        name = con['constraintName']
+        expression = con['expression']
+        dependencies = [(o, self.isDependencyLinkedToThisProperty(obj, name, o))
+            for o in obj.InList + [obj] if self.isDependencyLinkedToThisProperty(obj, name, o)]
+        sketch_dict = self.makeDictionary(name, "Constraint", obj.Document, obj, value, expression, dependencies)
+        if requireDependencies and not dependencies:
+            return None
+        return sketch_dict
+
+    def getSketchDicts(self, sketch, requireDependencies=False):
+        constraints = self.getConstraints(sketch)
+        sketch_dicts = []
+        for con in constraints:
+            sketch_dict = self.getSketchDict(sketch, con, requireDependencies)
+            if sketch_dict:
+                sketch_dicts.append(sketch_dict)
+        return sketch_dicts
+
+    def getSketchReferences(self):
+        """get the named constraints from all the sketches in all the open documents"""
+        docs = FreeCAD.listDocuments()
+        sketches = [o for doc in docs for o in FreeCAD.getDocument(doc).Objects
+            if o.isDerivedFrom("Sketcher::SketchObject")]
+
+        sketch_dicts = []
+        for sketch in sketches:
+            sketch_dicts.extend(self.getSketchDicts(sketch))
+
+        return sketch_dicts
+
+    def isDependencyLinkedToThisProperty(self, obj, propertyName, dependencyObject):
+        """check if a given property, alias, or constraint is linked by the
+        dependency object.  propertyName can be a property name, alias, or constraint name.
+        obj is the container of the property, alias, or constraint.
+
+        returns a list of strings or [] because the same property might be
+        referenced multiple times by the same object.
+        """
+        expressions = []
+        def containsToken(expression, token):
+            if not expression or not token:
+                return False
+            #take advantage of how the expression engine neatly formats all
+            #expressions with each token always delimited by either a space or
+            #a single quote character rather than relying on string is in other
+            #string type comparisons, which might return false positive substrings
+            pattern = rf"(?<!\w){re.escape(token)}(?!\w)"
+            return re.search(pattern, expression) is not None
+
+        def is_linked(expression):
+            return (containsToken(expression, propertyName)
+                    and bool(containsToken(expression, obj.Name)
+                    or containsToken(expression, obj.Label)
+                    or obj == dependencyObject))
+
+        if dependencyObject.isDerivedFrom("Spreadsheet::Sheet"):
+            aliases = self.getAliases(dependencyObject)
+            for alias in aliases:
+                expression = self.getSSExpression(dependencyObject, alias, aliases)
+                if is_linked(expression):
+                    expressions.append((alias, expression))
+        elif dependencyObject.isDerivedFrom("Sketcher::SketchObject"):
+            cons = self.getConstraints(dependencyObject)
+            for con in cons:
+                expression = con['expression']
+                if is_linked(expression):
+                    expressions.append((con['constraintName'],expression))
+        else:
+            expr_eng = dependencyObject.ExpressionEngine
+            for expr in expr_eng:  # tuple: (prop_name, expression)
+                if is_linked(expr[1]):
+                    expressions.append(expr)
+        return expressions
+
+    def getSketchExpression(self, sketch, constraintName):
+        """Check if sketch.Constraints.constraintName has an expression, if not return None"""
+        for name, value in sketch.ExpressionEngine:
+            if name.endswith(constraintName):
+                return value
+        return None
+
+    def getSSExpression(self, sheet, alias, aliases):
+        """Get the expression if there is one else return None"""
+        cell = sheet.getCellFromAlias(alias)
+        contents = sheet.getContents(cell)
+
+        if not contents.startswith("="):
+            return None #not an expression
+
+        #remove the '='
+        expression = contents[1:].strip()
+        return expression
+
+    def getAliases(self, sheet):
+        aliases = []
+        for line in sheet.cells.Content.splitlines():
+            if "<Cells Count=" in line or "</Cells>" in line:
+                continue
+            if not "alias=" in line:
+                continue
+            idx = line.find("alias=\"")+len("alias=\"")
+            idx2 = line.find("\"",idx)
+            if not line[idx:idx2][-1] == "_": #skip aliases that end in an underscore
+                aliases.append(line[idx:idx2])
+            else:
+                FreeCAD.Console.PrintWarning('DynamicData: skipping alias \"'+line[idx:idx2]+'\" because it ends in an underscore (_).\n')
+        return aliases
+
+    def getSpreadsheetDict(self, sheet, alias, aliases, requireDependencies=False):
+        if sheet.getCellFromAlias(alias):
+            value = sheet.getContents(sheet.getCellFromAlias(alias))
+            type = "Alias"
+            name = alias
+            obj = sheet
+            expression = self.getSSExpression(sheet, alias, aliases)
+
+            dependencies = [(o,self.isDependencyLinkedToThisProperty(sheet, name, o)) for o in obj.InList + [obj]
+                                if self.isDependencyLinkedToThisProperty(sheet, name, o)]
+            if requireDependencies and not dependencies:
+                return None
+            return self.makeDictionary(name, type, sheet.Document, sheet, value, expression, dependencies)
+
+
+    def getSpreadsheetReferences(self):
+        """returns a list of reference dictionaries"""
+        sheet_dicts = []
+
+        docs = FreeCAD.listDocuments()
+        sheets = [o for doc in docs for o in FreeCAD.getDocument(doc).Objects
+                    if o.isDerivedFrom("Spreadsheet::Sheet")]
+
+        for sheet in sheets:
+            aliases = self.getAliases(sheet)
+            for alias in aliases:
+                sd = self.getSpreadsheetDict(sheet, alias, aliases)
+                if sd:
+                    sheet_dicts.append(self.getSpreadsheetDict(sheet, alias, aliases))
+
+        return sheet_dicts
+
+    def getSpecialReferences(self):
+        """Special references can be selected by the user in the Add references dialog
+           or they can also be references the user wants to hide and has hidden within
+           the references widget"""
+
+        doc_names = FreeCAD.listDocuments()
+        docs = [FreeCAD.getDocument(d) for d in doc_names]
+        special_dicts = []
+        invalid_refs = []
+        self.special_reference_strings = []
+
+        for doc in docs:
+            td = doc.getObject("DynamicDataSpecialReferences")
+
+            if td is None:
+                continue
+
+            #fully qualify reference strings by prepending docname#
+            self.special_reference_strings.extend(f"{doc.Name}#{line.strip()}"
+                        for line in td.Text.splitlines() if line.strip())
+
+        for sr in self.special_reference_strings:
+            isHidden = False
+            special_dict = None
+            doc_name, sep, obj_prop_name = sr.partition("#")
+
+            if not sep:
+                doc_name = FreeCAD.ActiveDocument.Name
+                obj_prop_name = sr
+
+            obj_name, prop_name = obj_prop_name.split(".", 1)
+            try:
+                doc = FreeCAD.getDocument(doc_name)
+            except NameError as ne:
+                FreeCAD.Console.PrintNotification(f"DD: Cannot find document {doc_name}. "
+                      f"File might not be open yet.  Skipping special reference: {sr}")
+                continue
+            if obj_name.startswith("-"):
+                obj_name = obj_name.replace("-","")
+                isHidden = True
+            obj = doc.getObject(obj_name)
+
+            if obj is None:
+                matches = doc.getObjectsByLabel(obj_name)
+                if not matches:
+                    continue
+                obj = matches[0]
+            if obj.isDerivedFrom("Sketcher::SketchObject"):
+                constraints = self.getConstraints(obj)
+                for con in constraints:
+                    if con["constraintName"] == prop_name:
+                        special_dict = self.getSketchDict(obj, con)
+                        break
+            elif obj.isDerivedFrom("Spreadsheet::Sheet"):
+                special_dict = self.getSpreadsheetDict(obj, prop_name, self.getAliases(obj))
+            else:
+                special_dict = self.getPropDict(obj, prop_name)
+
+            if special_dict:
+                special_dict["type"] = "Special" if not isHidden else "Hidden"
+                special_dict["type_filter_key"] = "type:Special" if not isHidden else "type:Hidden"
+                special_dicts.append(special_dict)
+            else:
+                invalid_refs.append(sr)
+
+        if invalid_refs:
+            invalid_set = set(invalid_refs)
+
+            self.special_reference_strings = [
+                sr for sr in self.special_reference_strings
+                if sr not in invalid_set
+            ]
+
+            self.updateTextDocuments()
+
+            FreeCAD.Console.PrintUserWarning("DD: Removed missing special references:\n"
+                                        + "".join(f"  {sr}\n" for sr in invalid_refs))
+        return special_dicts
+
+    def getSourceReferences(self):
+        """Source references are any property, alias, or named constraint that is a dependency
+           of another object via expression linking"""
+        doc_names = FreeCAD.listDocuments()
+        docs = [FreeCAD.getDocument(d) for d in doc_names]
+        source_dicts = []
+        sketch_dicts = []
+        spreadsheet_dicts = []
+        property_dicts = []
+
+        for doc in docs:
+            for obj in doc.Objects:
+                if obj.isDerivedFrom("Sketcher::SketchObject"):
+                    sketch_dicts.extend(self.getSketchDicts(obj, True))
+                elif obj.isDerivedFrom("Spreadsheet::Sheet"):
+                    aliases = self.getAliases(obj)
+                    for alias in aliases:
+                        sd = self.getSpreadsheetDict(obj, alias, aliases, True)
+                        if sd:
+                            spreadsheet_dicts.append(sd)
+                elif hasattr(obj, "PropertiesList") and hasattr(obj, "ExpressionEngine"):
+                    for prop_name in obj.PropertiesList:
+                        pd = self.getPropDict(obj, prop_name, True)
+                        if pd:
+                            property_dicts.append(pd)
+
+        for sd in sketch_dicts:
+            sd["type"] = "Source"
+            sd["type_filter_key"] = "type:Source"
+            source_dicts.append(sd)
+
+        for sd in spreadsheet_dicts:
+            sd["type"] = "Source"
+            sd["type_filter_key"] = "type:Source"
+            source_dicts.append(sd)
+
+        for pd in property_dicts:
+            pd["type"] = "Source"
+            pd["type_filter_key"] = "type:Source"
+            source_dicts.append(pd)
+
+        return source_dicts
+
+    def updateReferences(self):
+        """returns a list of reference dictionaries"""
+        property_refs = self.getPropertyReferences()
+        sheet_refs = self.getSpreadsheetReferences()
+        sketch_refs = self.getSketchReferences()
+        source_refs = self.getSourceReferences()
+
+        self.references = property_refs + sheet_refs + sketch_refs
+        special_dicts = self.getSpecialReferences()
+
+        #hidden refs duplicates should be removed from references
+        duplicates = []
+        for ref in self.references:
+            for sd in special_dicts:
+                if sd["type"] not in ["Hidden",]:
+                    continue
+                if bool(sd["document"].Name == ref["document"].Name
+                        and sd["name"] == ref["name"]
+                        and ref["object"].Name == sd["object"].Name):
+                    duplicates.append(ref)
+        for duplicate in duplicates:
+            if duplicate in self.references:
+                self.references.remove(duplicate)
+        self.references += special_dicts
+
+        #source refs should be pruned of duplicates already in references
+        duplicates = []
+        for sf in source_refs:
+            for ref in self.references:
+                if bool(sf["document"].Name == ref["document"].Name
+                        and sf["name"] == ref["name"]
+                        and ref["object"].Name == sf["object"].Name):
+                    duplicates.append(sf)
+        for duplicate in duplicates:
+            if duplicate in source_refs:
+                source_refs.remove(duplicate)
+
+        self.references += source_refs
+
+
+    def applyFilters(self):
+        """Rebuild the table using the current filter selections."""
+        self.table.setSortingEnabled(False) #just in case it tries to sort while adding rows
+        self.model.removeRows(0, self.model.rowCount())
+
+        for ref_dict in self.references:
+            if self.isFiltered(ref_dict):
+                self.addRow(ref_dict)
+
+        self.table.setSortingEnabled(True)
+        #sometimest the value and expression fields can be excessively long, so don't resize it contents
+        self.table.horizontalHeader().resizeSections(QtWidgets.QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(self.VALUE_COLUMN, QtWidgets.QHeaderView.Interactive)
+        self.table.setColumnWidth(self.VALUE_COLUMN, 180)
+        self.table.horizontalHeader().setSectionResizeMode(self.EXPRESSION_COLUMN, QtWidgets.QHeaderView.Interactive)
+        self.table.setColumnWidth(self.EXPRESSION_COLUMN, 180)
+
+
+    def doCommandTransaction(self, obj, name, txt, cmd, transaction=None):
+        obj.Document.openTransaction(transaction if transaction else f"update {obj.Label}.{name} to {txt}")
+        try:
+            FreeCADGui.doCommand(cmd)
+            obj.Document.commitTransaction()
+            obj.Document.recompute()
+            return True
+        except Exception as exc:
+            obj.Document.abortTransaction()
+            FreeCAD.Console.PrintCritical(f"DD: exception updating {obj.Label}.{name} to {txt} -> {exc}")
+            return False
+
+    def validateUnitMatch(self, obj, name, txt, isExpression):
+        """ensure units match before allowing setting of references, also handle special property types
+           txt is the user value.  Returning False means it is a mismatch and we handled it here """
+        def stringFromPlacement(plm):
+            x,y,z = plm.Base
+            y,p,r = plm.Rotation.getYawPitchRoll()
+            return f"App.Placement(App.Vector({x},{y},{z}), App.Rotation({y},{p},{r}))"
+
+        def qFromString(obj, txt):
+            values = obj.evalExpression(txt) #a tuple with 4 elements
+            values = tuple(float(v) for v in values)
+            value_string = "tuple(" if isExpression else " ("
+            for val in values:
+                value_string += f" {val}"
+                value_string += ";" if isExpression else ","
+            if values:
+                value_string = value_string[:-1] + " )"
+            else:
+                value_string = value_string + " )"
+            return value_string
+
+        def objToCmd(link, obj):
+            return f"FreeCAD.getDocument({obj.Document.Name!r}).getObject({link.Name!r})"
+
+        def linkStringFromLink(link):
+            """link could be a document object, or a list of objects or tuple
+               or list of tuples"""
+            if isinstance(link, FreeCAD.DocumentObject):
+                return objToCmd(link, link)
+            elif isinstance(link, list):
+                link_string = "["
+                for list_item in link:
+                    if isinstance(list_item, FreeCAD.DocumentObject):#LinkList type
+                        link_string += objToCmd(list_item, list_item) + ","
+                    elif isinstance(list_item, tuple): #LinkSubList related type
+                        o,sublist = list_item
+                        link_string += f"({objToCmd(o, o)}, {sublist}),"
+
+                link_string = link_string[:-1] + "]"
+                return link_string
+
+        ptype = None
+        if hasattr(obj,name):
+            ptype = obj.getTypeIdOfProperty(name)
+
+        if obj.isDerivedFrom("Spreadsheet::Sheet"): #sheets have dynamic unit types
+            return True
+
+        if ".Q" in name:
+            if not isExpression:
+                txt = txt if txt else "tuple(0.0 ; 0.0 ; 0.0 ; 1.0)" #identity rotation
+                value_string = qFromString(obj, txt)
+                cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.{name} = {value_string}\n"
+            else:
+                if txt:
+                    value_string = qFromString(obj, txt)
+                    cmd = f"App.getDocument('{obj.Document.Name}').{obj.Name}.setExpression({name!r},{txt!r})\n"
+                else:
+                    cmd = f"App.getDocument('{obj.Document.Name}').{obj.Name}.setExpression({name!r}, None)\n"
+            self.doCommandTransaction(obj, name, txt, cmd)
+            return False
+        if ptype == "App::PropertyQuantity":
+            #Quantity properties can change unit types, which must be done before assigning the value
+            #but if the user enters a unitless value we should not change the unit type to unitless
+            new_unit = App.Units.Unit(txt).Type
+            new_unit = new_unit if new_unit != "1" else "Unitless"
+            existing_unit = App.Units.Unit(obj.evalExpression(name)).Type
+            existing_unit = existing_unit if existing_unit != "1" else "Unitless"
+            if new_unit != "Unitless" and new_unit != existing_unit:
+                FreeCAD.Console.PrintUserWarning(f"DD: Warning {obj.Label}.{name} is changing "
+                            f"from {existing_unit} to {new_unit}.  Use UNDO if this is an accident.\n")
+                cmd = f"App.getDocument('{obj.Document.Name}').{obj.Name}.{name} = App.Units.Unit('{txt}')\n"
+                transaction = f"Change {obj.Label}.{name} unit type from {existing_unit} to {new_unit}"
+                self.doCommandTransaction(obj, name, txt, cmd, transaction)
+                if not hasattr(obj, "DynamicData"):
+                    FreeCAD.Console.PrintUserWarning(f"{obj.Label}.{name} unit type has been changed, but Quantity property "
+                    "types are best placed in DynamicData dd objects or else unit changes will not be persistent "
+                    "across FreeCAD sessions.  (Requires dd object has Container class installed.)")
+            return True #True means continue processing this property, else False would mean it is all done
+        elif ptype == "App::PropertyString":
+            self.doCommandTransaction(obj, name, txt, f"App.getDocument('{obj.Document.Name}').{obj.Name}.{name} = '{txt}'\n")
+            return False
+        elif ptype == "App::PropertyInteger":
+            if not isExpression:
+                txt = txt if txt else '0'
+                value = obj.evalExpression(str(txt))
+                if value != int(value):
+                    FreeCAD.Console.PrintUserWarning(f"DD Warning: {txt} does not resolve to an integer type, "
+                        "some accuracy may be lost. value  = {value} int(value) = {int(value)}\n")
+                cmd = f"App.getDocument('{obj.Document.Name}').{obj.Name}.{name} = {int(value)}\n"
+            else:
+                txt = txt if txt else None
+                cmd = f"App.getDocument('{obj.Document.Name}').{obj.Name}.setExpression({name!r},{txt!r})\n"
+            self.doCommandTransaction(obj, name, txt, cmd)
+            return False
+        elif ptype == "App::PropertyBool":
+            if isExpression:
+                txt = f"'{txt}'" if txt else None
+                cmd = f"App.getDocument('{obj.Document.Name}').{obj.Name}.setExpression('{name}',{txt})\n"
+            else:
+                txt = txt if txt else "0" #evaluates to false if txt is an empty string
+                cmd = f"App.getDocument('{obj.Document.Name}').{obj.Name}.{name} = {bool(obj.evalExpression(txt))}\n"
+            self.doCommandTransaction(obj, name, txt, cmd)
+            return False
+        elif ptype in ["App::PropertyVector","App::PropertyPosition", "App::PropertyDirection", "App::PropertyVectorDistance"]:
+            if not isExpression:
+                if not txt:
+                    evaluated = "create(<<vector>>)"
+                else:
+                    evaluated = obj.evalExpression(txt)
+                cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.{name} = App.{evaluated}\n"
+            else:
+                if not txt:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r},None)\n"
+                else:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r},{txt!r})\n"
+            self.doCommandTransaction(obj, name, txt, cmd)
+            return False
+        elif ptype == "App::PropertyMatrix":
+            if not isExpression:
+                txt = txt if txt else "create(<<matrix>>)"
+                evaluated = obj.evalExpression(txt)
+                mstring = "App.Matrix(" + str(evaluated).replace("Matrix","").replace("(","").replace(")","")+")"
+                cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.{name} = {mstring}\n"
+            else:
+                if txt:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r},{txt!r})\n"
+                else:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r}, None)\n"
+            self.doCommandTransaction(obj, name, txt, cmd)
+            return False
+        elif ptype == "App::PropertyRotation":
+            if not isExpression:
+                txt = txt if txt else "create(<<rotation>>)"
+                evaluated = obj.evalExpression(txt)
+                cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.{name} = App.{evaluated}\n"
+            else:
+                if txt:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r},{txt!r})\n"
+                else:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r}, None\n"
+            self.doCommandTransaction(obj, name, txt, cmd)
+            return False
+        elif ptype == "App::PropertyPlacement":
+            expr = txt if txt else None
+            txt = txt if txt else "create(<<placement>>)"
+            plm = obj.evalExpression(txt)
+            plm_string = stringFromPlacement(plm)
+
+            if not isExpression:
+                cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.{name} = {plm_string}\n"
+            else:
+                txt = txt if txt else None
+                cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r},{expr!r})\n"
+            self.doCommandTransaction(obj, name, txt, cmd)
+            return False
+        elif ptype == "App::PropertyPlacementList":
+            if not isExpression:
+                txt = txt if txt else "list(create(<<placement>>))"
+                placements = obj.evalExpression(txt)
+                placements_string = "["
+                for plm in placements:
+                    placements_string += stringFromPlacement(plm) + ";"
+                if placements: #should always be at least one, so remove last semicolon
+                    placements_string = placements_string[:-1] + "]"
+                else:
+                    placements_string = placements_string + "]"
+                cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.{name} = {placements_string}\n"
+            else:
+                txt = txt if txt else None
+                if not txt is None:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r},{txt!r})\n"
+                else:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r}, None)\n"
+            self.doCommandTransaction(obj, name, txt, cmd)
+            return False
+        elif ptype == "App::PropertyVectorList":
+            if not isExpression:
+                txt = txt if txt else "list(create(<<vector>>))"
+                vectors = obj.evalExpression(txt)
+                vectors = str(vectors)
+                cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.{name} = {vectors.replace('Vector','App.Vector')}\n"
+            else:
+                txt = txt if txt else None
+                if not txt is None:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r},{txt!r})\n"
+                else:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r}, None)\n"
+            self.doCommandTransaction(obj, name, txt, cmd)
+            return False
+        elif ptype in ["App::PropertyIntegerList","App::PropertyFloatList", "App::PropertyStringList"]:
+            if not isExpression:
+                value = obj.evalExpression(txt) if txt else []
+                converted = value if not "Integer" in ptype else [int(v) for v in value]
+                cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.{name} = {converted}\n"
+            else:
+                txt = f"{txt!r}" if txt else None
+                cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r}, {txt})\n"
+            self.doCommandTransaction(obj, name, txt, cmd)
+            return False
+        elif ptype and "Link" in ptype:
+            val = self.cmd.processLinkTypes(ptype.replace("App::Property",""), obj.Document, txt)
+
+            if isExpression:
+                f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r},{txt})\n"
+            else:
+                val_string = linkStringFromLink(val)
+                cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.{name} = {val_string}\n"
+            self.doCommandTransaction(obj, name, txt, cmd)
+            return False
+        if txt:
+            if obj.isDerivedFrom("Sketcher::SketchObject"):
+                name = f"Constraints.{name}" if not name.startswith("Constraints[") else name
+            evaluated = obj.evalExpression(name)
+            try:
+                value_type = App.Units.Unit(f"{evaluated!r}").Type #existing type
+            except ValueError as exc:
+                FreeCAD.Console.PrintCritical(f"DD unable to determine unit type of {txt} -> {exc}\n")
+                return False
+            try:
+                text_type = App.Units.Unit(str(obj.evalExpression(txt))).Type #type the user wants to apply
+            except Exception as exc:
+                FreeCAD.Console.PrintCritical(f"DD: obj.evalExpression() cannot parse {txt} in validateUnitMatch() -> {exc}\n")
+                obj.Document.recompute()
+                return False
+            if value_type != text_type and text_type != '1': #'1' means unitless float
+                FreeCAD.Console.PrintCritical(f"DD: cannot set {obj.Label}.{name} to {txt} unit mismatch error ({text_type} to {value_type})\n")
+                obj.Document.recompute()
+                return False
+
+        return True #units match or unitless value is being applied or txt is ""
+
+    def hasConflictingExpressions(self, obj, name):
+
+        def conflict_path(path):
+            parts = path.lstrip(".").split(".") #"Placement.Base.x" => ["Placement","Base","x"]
+            for i, part in enumerate(parts):
+                if part in ("Q", "Angle", "Axis"):
+                    return ".".join(parts[:i]) #e.g.
+            return ".".join(parts) #e.g. Placement.Base.y
+
+        target = conflict_path(name)
+
+        for path, expression in obj.ExpressionEngine:
+            if path.lstrip(".") == name.lstrip("."):
+                continue
+            bound = conflict_path(path)
+            if bool(target == bound or target.startswith(bound + ".")
+                        or bound.startswith(target + ".")):
+                FreeCAD.Console.PrintUserWarning(f"DD: {obj.Document.Name}#{obj.Label}.{name} "
+                                        f"has expression conflict with {path} -> {expression}\n")
+                return target, path, expression
+        return False
+
+    def onItemDoubleClicked(self, index):
+        def valueChanged(val):
+            try:
+                evaluated = obj.evalExpression(str(val))
+                evaluated_label.setStyleSheet("color: black;")
+                evaluated_label.setText(str(evaluated))
+                conversion_label.setText(self.getValueAs(evaluated))
+                return
+            except Exception as exc:
+                evaluated_label.setStyleSheet("color: red;")
+                evaluated_label.setText(str(exc))
+            #might be a Link type property, so that status requires special handling
+            #if it is, the above status will get overwritten below
+            if not hasattr(obj, prop):
+                return
+            ptype = obj.getTypeIdOfProperty(prop).replace("App::Property", "")
+            if "Link" not in ptype:
+                return
+            try:
+                evaluated = self.cmd.processLinkTypes(ptype, obj.Document, val)
+                new_dict = ref_dict.copy()
+                new_dict["value"] = evaluated
+                evaluated_string = self.formatValue(new_dict)
+                evaluated_label.setStyleSheet("color: black;")
+                evaluated_label.setText(evaluated_string if evaluated_string else "None")
+            except Exception as exc:
+                evaluated_label.setStyleSheet("color: red;")
+                evaluated_label.setText(str(exc))
+
+        if index.column() != self.VALUE_COLUMN and \
+                index.column() != self.EXPRESSION_COLUMN:
+            return
+
+        item = self.model.itemFromIndex(index)
+        if not item or not item.isEditable():
+            return
+
+        name_item = self.model.item(index.row(), 0)
+        ref_dict = name_item.data(QtCore.Qt.UserRole) if name_item else None
+        if not ref_dict:
+            return
+
+        prop = ref_dict["name"]
+        value = ref_dict["value"]
+        obj = ref_dict["object"]
+        # if not hasattr(value, "Unit") and not isinstance(value, float) and \
+        #             not isinstance(value, int) and not isinstance(value, str):
+        #     return
+
+        dlg = QtWidgets.QDialog(self.table)
+        dlg.setWindowTitle(f"Edit {prop}")
+        layout = QtWidgets.QFormLayout(dlg)
+
+        INT_MIN = -(2**31)
+        INT_MAX = (2**31) - 1
+
+        if index.column() == self.EXPRESSION_COLUMN:
+            widget = FreeCADGui.UiLoader().createWidget("Gui::ExpLineEdit")
+
+        elif isinstance(value, int):
+            widget = FreeCADGui.UiLoader().createWidget("Gui::IntSpinBox")
+            widget.setRange(INT_MIN, INT_MAX)
+
+        elif isinstance(value, float):
+            widget = FreeCADGui.UiLoader().createWidget("Gui::DoubleSpinBox")
+            widget.setRange(-1e100, 1e100)
+            widget.setDecimals(8)
+        elif isinstance(value, FreeCAD.Units.Quantity):
+            widget = FreeCADGui.UiLoader().createWidget("Gui::QuantitySpinBox")
+        else:
+            widget = FreeCADGui.UiLoader().createWidget("Gui::ExpLineEdit")
+
+        widget.setParent(dlg)
+        if hasattr(widget, "valueChanged"):
+            widget.valueChanged.connect(valueChanged)
+            widget.lineEdit().textChanged.connect(valueChanged)
+        else:
+            widget.textChanged.connect(valueChanged)
+        layout.addRow(prop, widget)
+
+        evaluated_label = QtWidgets.QLabel()
+        layout.addRow(evaluated_label)
+
+        conversion_label = QtWidgets.QLabel(self.getValueAs(value))
+        layout.addRow(conversion_label)
+
+        if hasattr(widget, "lineEdit"):
+            widget.lineEdit().setText(item.text())
+        else:
+            widget.setText(item.text())
+
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.StandardButton.Ok |
+            QtWidgets.QDialogButtonBox.StandardButton.Cancel,
+            parent=dlg
+        )
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        layout.addRow(buttons)
+
+        widget.setFocus()
+        widget.selectAll()
+
+        if dlg.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+            item.setText(widget.text())
+
+    def onItemChanged(self, item):
+        first_item = self.model.item(item.row(), 0)
+        ref_dict = first_item.data(QtCore.Qt.UserRole)
+        column = item.column()
+        obj = ref_dict["object"]
+        name = ref_dict["name"] #property/alias/constraint name
+        txt = item.text()
+
+        if column == self.VALUE_COLUMN:
+            if not self.validateUnitMatch(obj, name, txt, isExpression=False):
+                obj.Document.recompute()
+                self.hasConflictingExpressions(obj, name)
+                return
+            #if expression column has a value or if this is a spreadsheet,
+            #then the value column will be readonly, so we do not reach here
+            if obj.isDerivedFrom("Sketcher::SketchObject"):
+                cons = obj.Constraints
+                for ii,con in enumerate(cons):
+                    if con.Name == name or name == f"Constraints[{ii}]":
+                        try:
+                            cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}" + \
+                                  f".setDatum({ii}, App.getDocument({obj.Document.Name!r})." + \
+                                  f"{obj.Name}.evalExpression({txt!r}))"
+                            self.doCommandTransaction(obj, name, txt, cmd)
+                            # obj.Document.openTransaction(f"set {obj.Label}.{name} to {txt}")
+                            # obj.setDatum(ii, FreeCAD.Units.Quantity(obj.evalExpression(txt)))
+                            # obj.Document.commitTransaction()
+                            break
+                        except Exception as exc:
+                            obj.Document.abortTransaction()
+                            FreeCAD.Console.PrintCritical(f"DD exception setting {obj.Label}.{name} to {txt} -> {exc}")
+
+            else: #all are dynamic properties because Spreadsheets are only set by expression
+                txt = txt if txt != "" else '0'
+                try:
+                    quantity = App.Units.Quantity(obj.evalExpression(txt))
+                    if ".Angle" in name:
+                        quantity = math.radians(quantity)
+
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.{name} = {quantity.Value if hasattr(quantity,'Value') else quantity}\n"
+                    if not self.doCommandTransaction(obj, name, txt, cmd):
+                        cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r},{obj.evalExpression({txt})!r}\n"
+                        cmd += f"App.getDocument({obj.Document.Name!r}).{obj.Name}.recompute()\n"
+                        cmd += f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r},None)\n"
+                        self.doCommandTransaction(obj, name, txt, cmd)
+                except Exception as exc:
+                    FreeCAD.Console.PrintMessage(f"DD INFO: Unable to evaluate {txt!r} in onItemChanged() -> {exc}\n")
+
+
+
+        elif column == self.EXPRESSION_COLUMN:
+            if not self.validateUnitMatch(obj, name, txt, isExpression=True):
+                obj.Document.recompute()
+                self.hasConflictingExpressions(obj, name)
+                return
+            if obj.isDerivedFrom("Spreadsheet::Sheet"):
+                cell = obj.getCellFromAlias(name) #cell is a string, e.g. "B1"
+                try:
+                    txt = f"={txt}" if txt else "0"
+                    obj.Document.openTransaction(f"update alias {obj.Label}.{name} to {txt}")
+                    obj.set(cell, txt)
+                    obj.Document.commitTransaction
+                except Exception as exc:
+                    obj.Document.abortTransaction()
+                    FreeCAD.Console.PrintCritical(f"DD: exception setting alias {obj.Label}.{name} to {txt} -> {exc}")
+
+            elif obj.isDerivedFrom("Sketcher::SketchObject"):
+                conPath = f"Constraints.{name}" if not name.startswith("Constraints[") else name
+                if txt:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({conPath!r},{txt!r})"
+                else:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({conPath!r}, None)"
+                self.doCommandTransaction(obj, name, txt, cmd)
+
+
+            else:
+                if txt:
+                    cmd = f"App.getDocument('{obj.Document.Name}').{obj.Name}.setExpression('{name}', '{txt}')\n"
+                else:
+                    cmd = f"App.getDocument('{obj.Document.Name}').{obj.Name}.setExpression('{name}', None)\n"
+                self.doCommandTransaction(obj, name, txt, cmd)
+        obj.Document.recompute()
+        self.hasConflictingExpressions(obj, name)
+
+    def formatValue(self, ref_dict):
+        """this formats the value field into a form ready for the expression engine
+           parser.  This way we can pass it in directly to evalExpression().  the
+           output is what the user will see in the value field """
+        def formatPlacement(plm):
+            yaw, pitch, roll = plm.Rotation.getYawPitchRoll()
+            ret = f"create(<<placement>> ; "
+            ret += f" create(<<vector>>; {plm.Base.x} ; {plm.Base.y} ; {plm.Base.z} ) ; "
+            ret += f"create(<<rotation>> ; {yaw} ; {pitch} ; {roll} ))"
+            return ret
+        def formatLinkType(link, allowCrossLinking):
+            if isinstance(link, FreeCAD.DocumentObject):
+                return f"{link.Document.Name}#{link.Label}" \
+                        if allowCrossLinking else f"{link.Label}"
+            elif isinstance(link, list):
+                link_string = "["
+                for list_item in link:
+                    if isinstance(list_item, FreeCAD.DocumentObject):
+                        link_string += f"{list_item.Document.Name}#" \
+                                        if allowCrossLinking else ""
+                        link_string += list_item.Label + ", "
+                    elif isinstance(list_item, tuple):
+                        link_string += "("
+                        o,sublist = list_item
+                        link_string += f"{o.Document.Name}#" if allowCrossLinking else ""
+                        link_string += o.Label + ", ("
+                        for sub in sublist:
+                            link_string += sub + ","
+                        link_string = link_string[:-1] + ")), "
+                link_string = link_string[:-2] + "]"
+                return link_string
+            else:
+                return link
+
+        reftype = ref_dict["type"]
+        obj = ref_dict["object"]
+        name = ref_dict["name"]
+
+        if bool(reftype == "Component" or reftype == "Special" or reftype == "Hidden") and ".Q" in name:
+            values = ref_dict["value"]
+            ret = "tuple("
+            for value in values:
+                ret += f" {value} ;"
+            ret = ret[:-1] + ")" if values else ret + ")"
+            return ret
+
+        if reftype in ["Alias","Constraint","Component"]:
+            return ref_dict["value"]
+
+        ptype = obj.getTypeIdOfProperty(name) if hasattr(obj, name) else None
+        if ptype in ["App::PropertyFloatList","App::PropertyIntegerList"]:
+            values = ref_dict["value"]
+            ret = "list("
+            for value in values:
+                ret += f"{value};"
+            ret = ret[:-1] + ")" if values else ret + ")"
+            return ret
+        elif ptype == "App::PropertyStringList":
+            values = ref_dict["value"]
+            ret = "list("
+            for value in values:
+                ret += f"<<{value}>>;"
+            ret = ret[:-1] + ")" if values else ret + "<<>>;)"
+            return ret
+        elif ptype in ["App::PropertyVector","App::PropertyVectorDistance","App::PropertyPosition","App::PropertyDirection"]:
+            x,y,z = obj.evalExpression(name)
+            return f"create(<<vector>>;{x};{y};{z})"
+        elif ptype == "App::PropertyPlacement":
+            plm = obj.evalExpression(name)
+            return formatPlacement(plm)
+        elif ptype == "App::PropertyPlacementList":
+            plm_list = obj.evalExpression(name)
+            ret = "list("
+            for plm in plm_list:
+                ret += f"{formatPlacement(plm)} ; "
+            ret = ret[:-2] + ")"
+            return ret
+        elif ptype == "App::PropertyVectorList":
+            vectors = obj.evalExpression(name)
+            vector_strings = [f"create(<<vector>>;{v.x};{v.y};{v.z})" for v in vectors]
+            ret = "list("
+            for vs in vector_strings:
+                ret += vs + ","
+            ret = ret[:-1] + ")"
+            return ret
+        elif ptype == "App::PropertyRotation":
+            rot = obj.evalExpression(name)
+            yaw,pitch,roll = rot.getYawPitchRoll()
+            return f"create(<<rotation>>;{yaw};{pitch};{roll})"
+        elif ptype == "App::PropertyMatrix":
+            mat = obj.evalExpression(name)
+            values = [m for m in mat.A]
+            ret = f"create(<<matrix>> ; "
+            for v in values:
+                ret += " " + str(v) + " ;"
+            if values:
+                ret = ret[:-1] + " )"
+            else:
+                ret = ret + " )"
+            return ret
+        elif ptype and "Link" in ptype:
+            return formatLinkType(ref_dict["value"], "X" in ptype)
+        return ref_dict["value"]
+
+    def addRow(self, ref_dict):
+        """Add one reference to the table as a row of cells.
+        property name, type, object label, document name, value (as a string), expression (if any)
+        value is editable as a string unless expression is set.  Expression field is always editable.
+        All other fields are readonly.  Tooltip will show dependency information for this particular
+        reference.
+        """
+        object = ref_dict["object"]
+        document = ref_dict["document"]
+        name = ref_dict["name"]
+        expression = ref_dict["expression"]
+        value = ref_dict["value"]
+        isDriving = True #for sketch constraints
+
+        row_values = [
+            name,
+            self.formatValue(ref_dict),
+            expression,
+            object.Label,
+            document.Name,
+            ref_dict["type"],
+        ]
+
+        items = [QtGui.QStandardItem("" if value is None else str(value))
+                  for value in row_values]
+        ptype = ""
+        conversion_tip = ""
+        tip = f"Document: {document.Name}\n"
+        tip += f"Object: {object.Label}\n"
+        tip += f"Value: {ref_dict['value']}\n"
+        tip += f"Expression: {expression}\n"
+        tip += f"Type: {ref_dict['type']}\n"
+        if hasattr(object, name):
+            ptype = f"[{object.getTypeIdOfProperty(name)}]"
+            tip += ptype + "\n"
+        elif object.isDerivedFrom("Sketcher::SketchObject"):
+            for ii,con in enumerate(object.Constraints):
+                if con.Name == name or name == f"Constraints[{ii}]":
+                    ptype = f"[Constraint::{con.Type}]"
+                    isDriving = con.Driving
+                    ptype += " (non driving)" if not isDriving else " (driving)"
+                    break
+            tip += ptype + "\n"
+        if hasattr(value, "Unit"):
+            conversion_tip += self.getValueAs(value)
+        dependencies_tip = self.dependenciesToTipString(ref_dict)
+
+
+        #items go into the columns for this row
+        for ii,item in enumerate(items):
+
+            #only allow value to be edited if expression field is empty
+            #spreadsheets never allow value to be edited, must use expression field
+            #expression field always editable unless it is a non-driving constraint
+            editable = False
+            if ii == self.VALUE_COLUMN:
+                if not expression and not object.isDerivedFrom("Spreadsheet::Sheet"):
+                    editable = True
+            elif ii == self.EXPRESSION_COLUMN:
+                editable = True
+            if object.isDerivedFrom("Sketcher::SketchObject"):
+                if ii == self.VALUE_COLUMN:
+                    editable = isDriving and not expression
+                elif ii == self.EXPRESSION_COLUMN:
+                    editable = isDriving
+
+            item.setEditable(editable)
+            if ii == self.VALUE_COLUMN or ii == self.EXPRESSION_COLUMN:
+                item.setToolTip(tip + conversion_tip)
+            elif ii == self.NAME_COLUMN:
+                item.setToolTip(tip + dependencies_tip)
+            else:
+                item.setToolTip(tip + conversion_tip + dependencies_tip)
+            if "non driving" in ptype:
+                item.setBackground(QtGui.QColor("lightblue"))
+
+            if ref_dict["type"] == "Hidden":
+                item.setBackground(QtGui.QColor("lightyellow"))
+
+
+        items[0].setData(ref_dict, QtCore.Qt.UserRole)
+
+        self.model.appendRow(items)
+
+    def dependenciesToTipString(self, ref_dict):
+        dependencies_tip = f"Dependencies: \n" if ref_dict["dependencies"] else "No dependencies"
+        for dep in ref_dict["dependencies"]:
+            dep_obj = dep[0]
+            for prop,expr in dep[1]:
+                dependencies_tip += f"  {dep_obj.Label}.{prop} = {expr} -> {dep_obj.evalExpression(expr)}\n"
+        return dependencies_tip
+
+    def isFiltered(self, ref_dict):
+        """Return true if the checkbox(es) are checked for this reference, which
+        means add it to the table"""
+
+        #names ending in underscore are not shown, e.g. Length_
+        if not ref_dict or ref_dict["name"].endswith("_"):
+            return False
+
+        #Type, can be Property(from app::featurepython or app::varset)
+        #or can be Constraint, Alias, Special (added manually by user),
+        #or Component, which means it is a Property type but with subtypes
+        #examples of Component: Vector.x, Placement.Base.z
+
+        type_selected = any(
+            checkbox.property("filter_key")
+            == ref_dict["type_filter_key"]
+            and checkbox.isChecked()
+            for checkbox in self.typeGroup.group.checkboxes
+        )
+
+        if not type_selected:
+            return False
+
+        #special references bypass all other filters.
+        #this allows to filter out an object, but still view certain properties
+        if ref_dict["type"] in ["Special", "Hidden", "Source"]:
+            return True
+
+        #document
+        document_selected = any(
+            checkbox.property("filter_key") == ref_dict["document_filter_key"]
+            and checkbox.isChecked()
+            for checkbox in self.documentGroup.group.checkboxes
+        )
+
+        if not document_selected:
+            return False
+
+        #Object
+        object_selected = any(
+            checkbox.property("filter_key")
+            == ref_dict["object_filter_key"]
+            and checkbox.isChecked()
+            for checkbox in self.objectGroup.group.checkboxes
+        )
+
+        if not object_selected:
+            return False
+        return True
+
+
+class ReferencesDockWidget(QtWidgets.QDockWidget):
+    def __init__(self, parent=None, cmd=None):
+        super().__init__(parent)
+        self.cmd = cmd
+        self.last_recompute = None
+        self.filter_state = {"type:Hidden"} #hide those Hidden types by default
+        self.refWidget = ReferencesWidget(self, self.filter_state, cmd=self.cmd)
+        self.setWidget(self.refWidget)
+        mw = FreeCADGui.getMainWindow()
+        self.setObjectName("DynamicDataReferencesDock")
+        mw.addDockWidget(QtCore.Qt.LeftDockWidgetArea, self)
+        self.restoreDockState()
+        self.topLevelChanged.connect(self.onDockStateChanged)
+        self.dockLocationChanged.connect(self.onDockLocationChanged)
+        self.setWindowTitle("DynamicData References")
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
+        FreeCAD.addDocumentObserver(self)
+        self.rebuildTimer = QtCore.QTimer(self)
+        self.rebuildTimer.setSingleShot(True)
+        self.rebuildTimer.setInterval(1000)
+        self.rebuildTimer.timeout.connect(self.rebuild)
+
+    def onDockStateChanged(self, floating):
+        QtCore.QTimer.singleShot(0, self.saveDockState)
+
+    def onDockLocationChanged(self, area):
+        QtCore.QTimer.singleShot(0, self.saveDockState)
+
+    def tabHelper(self, mw):
+        """if the dock widget is tabbed in a QTabBar, then find the index and
+           remember it"""
+        for bar in mw.findChildren(QtWidgets.QTabBar):
+            for i in range(bar.count()):
+                if bar.tabText(i) == self.windowTitle():
+                    return bar, i
+        return None, -1
+
+    def saveDockState(self):
+        """remember docking position"""
+        pg = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/DynamicData")
+        mw = FreeCADGui.getMainWindow()
+        state = mw.saveState(1)
+        state_string = bytes(state.toBase64()).decode("ascii")
+        pg.SetString("ReferencesDockState", state_string)
+        bar,idx = self.tabHelper(mw)
+        pg.SetInt("DockTabPosition", idx)
+
+    def restoreDockState(self):
+        """try to restore previously docked position, else make it a floating window"""
+        pg = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/DynamicData")
+        remember = pg.GetBool("RememberDockPosition",True)
+        tab_idx = pg.GetInt("DockTabPosition", -1)
+        state_string = pg.GetString("ReferencesDockState", "")
+        if remember and state_string:
+            state = QtCore.QByteArray.fromBase64(state_string.encode("ascii"))
+            mw = FreeCADGui.getMainWindow()
+            mw.restoreState(state, 1)
+            bar,idx = self.tabHelper(mw)
+            if bar and tab_idx != idx:
+                bar.moveTab(idx, tab_idx)
+        else:
+            self.setFloating(True)
+
+    def scheduleRebuild(self):
+        self.rebuildTimer.start()
+
+    def rebuild(self):
+        # Rebuild the references table and filters
+        self.refWidget.rebuild()
+
+    def closeEvent(self, event):
+        self.saveDockState()
+        FreeCAD.removeDocumentObserver(self)
+        super().closeEvent(event)
+
+    def slotUndoDocument(self, doc):
+        self.refreshDocument(doc, None, None)
+
+    def slotUndo(self):
+        self.refreshDocument(None, None, None)
+
+    def slotRedo(self):
+        self.refreshDocument(None, None, None)
+
+    def slotRedoDocument(self, doc):
+        self.refreshDocument(doc, None, None)
+
+    def slotRelabelDocument(self, doc):
+        self.refreshDocument(doc, None, None)
+
+    def slotActivateDocument(self, doc):
+        self.refreshDocument(doc, None, None)
+
+    def slotRecomputedDocument(self, doc):
+        self.refreshDocument(doc, None, None)
+
+    def slotChangedDocument(self, doc, prop):
+        self.refreshDocument(doc, None, prop)
+
+    def slotCreatedDocument(self, doc):
+        self.refreshDocument(doc, None, None)
+
+    def slotDeletedDocument(self, doc):
+        self.refreshDocument(doc, None, None)
+
+    def slotChangedObject(self, obj, prop):
+        if obj.__class__.__module__ == "Gui":
+            return
+        self.refreshDocument(obj.Document, obj, prop)
+
+    def slotCreatedObject(self, obj):
+        self.refreshDocument(obj.Document, obj, None)
+
+    def slotDeletedObject(self, obj):
+        self.refreshDocument(obj.Document, obj, None)
+
+    def slotRecomputedObject(self, obj):
+        self.refreshDocument(obj.Document, obj, None)
+
+    def slotAppendDynamicProperty(self, obj, prop):
+        self.refreshDocument(obj.Document, obj, prop)
+
+    def slotRemoveDynamicProperty(self, obj, prop):
+        self.refreshDocument(obj.Document, obj, prop)
+
+    def refreshDocument(self, doc, obj, prop):
+        # FreeCAD.Console.PrintMessage(
+        #     f"DD: refreshDocument() -> doc = {doc}, obj = {obj}, prop = {prop}\n"
+        # )
+        self.scheduleRebuild()
+
+
+class DynamicDataReferencesCommandClass(DynamicDataBaseCommandClass):
+    """Get the references in the open documents"""
+
+    def GetResources(self):
+        return {'Pixmap'  : os.path.join( iconPath , 'References.svg'),
+                'MenuText': "Get &References",
+                'Accel'   : "Ctrl+Shift+D,R",
+                'ToolTip' : "Get the references in open documents"}
+
+    def __init__(self):
+        self.dock = None
+
+    def Activated(self):
+        if self.dock is None:
+            self.dock = ReferencesDockWidget(FreeCADGui.getMainWindow(), cmd=self)
+            self.dock.destroyed.connect(
+                lambda: setattr(self, "dock", None)
+            )
+        self.dock.show()
+        self.dock.raise_()
+        self.dock.activateWindow()
+
+        return
+
+    def IsActive(self):
+        if not FreeCAD.ActiveDocument:
+            return False
+        return True
+
+#Gui.addCommand("DynamicDataReferences", DynamicDataReferencesCommandClass())
 ####################################################################################
 # toggle container class installation status
 
@@ -1640,6 +3967,14 @@ class Container:
         self.quantity_dictionary = {}
         self.dictionary_version = None
 
+    def containerInstalled(self, fp):
+        """container was installed to existing object, so we need to setup the
+        dictionary so it contains all the Quantity properties"""
+        for prop in fp.PropertiesList:
+            if fp.getTypeIdOfProperty(prop) == "App::PropertyQuantity":
+                self.createQuantityString(fp, prop)
+
+
     def createQuantityString(self, fp, prop):
         """Create/update the JSON property used to serialize Quantity properties."""
 
@@ -2195,6 +4530,8 @@ class MultiTextInput(QtGui.QDialog):
             #"LinkSubList": "[(Object1NameOrLabel,(Face1,Edge2)),(Object2NameOrLabel,(Vertex1))]",
             "LinkSubList": "[(Extrude,(Face1,Edge2)),(Sketch,(Vertex1))]",
             "PlacementLink": "ObjectNameOrLabel",
+            "PlacementList": "(will not appear in data tab) list(create(<<placement>>;"
+                        "create(<<vector>>; 0; 0; 0); create(<<rotation>>; 0; 0; 0)))",
             "Position": "create(<<vector>>;10;20;30)",
             "Matrix": "((1;0;0;0),(0;1;0;0),(0;0;1;0),(0;0;0;1))",
             "Quantity": "1 km/h or 9.81 m/s^2 or 1 psi or 360/5 deg",
@@ -2416,7 +4753,6 @@ class DynamicDataAddPropertyCommandClass(DynamicDataBaseCommandClass):
         dlg.tooltipLabel.setText("Tooltip:")
         dlg.tooltipPrependLabel.setText("["+item+"]")
 
-
         #execute dialog
         ok = dlg.exec_()
         if not ok:
@@ -2445,44 +4781,16 @@ class DynamicDataAddPropertyCommandClass(DynamicDataBaseCommandClass):
         self.obj.addProperty(f"App::Property{item}", self.propertyName, self.groupName, self.tooltip)
         doc.commitTransaction()
         doc.openTransaction("DynamicData: Set property value")
-
-        if item in ["Link",
-                    "LinkChild",
-                    "LinkGlobal",
-                    "PlacementLink",
-                    "XLink",
-                    "XLinkSub",]:
-            if self.value:
-                #link = self.getObjectByNameOrLabel(self.value, doc)
-                link = self.getLink(self.value, doc, "X" in item)
-                if link:
-                    setattr(self.obj, self.propertyName, link)
-        elif item in ["LinkList","LinkListChild","LinkListGlobal","XLinkList"]:
-            if self.value:
-                links = self.getLinkList(self.value, doc, "X" in item)
-                if links:
-                    setattr(self.obj, self.propertyName, links)
+        if "Link" in item:
+            link_value = self.processLinkTypes(item, doc, self.value)
+            if link_value:
+                setattr(self.obj, self.propertyName, link_value)
         elif item == "StringList" and self.value:
             val = self.value[1:-1] #strip the [] brackets
-            vals = val.split(",") if "," in val else val.split(";") if ";" in val else ast.literal_eval(self.value)
+            vals = val.split(",") if "," in val else val.split(";") if ";" in val \
+                                        else ast.literal_eval(self.value)
             setattr(self.obj, self.propertyName, vals)
-        elif item in ["LinkSubList",
-                      "LinkSubListChild",
-                      "LinkSubListGlobal",
-                      "LinkSubListHidden",
-                      "XLinkSubList",
-                    ] and self.value:
-            links = self.getLinkSubList(self.value, doc, "X" in self.Current)
-            if links:
-                setattr(self.obj, self.propertyName, links)
-        elif item == "Color" and self.value:
-            val = self.getColor(f"{self.value}")
-            setattr(self.obj, self.propertyName, val)
-        # elif item == "QuantityConstraint":
-        #     quantity = App.Units.Quantity("km/h")
-        #     unit = quantity.Unit
-        #     setattr(self.obj, self.propertyName, unit)
-        #     setattr(self.obj, self.propertyName, (1,0,100,0.1))
+
         elif item == "Quantity":
             quantity = App.Units.Quantity(self.value) if self.value != "" \
                     else App.Units.Quantity(0)
@@ -2544,148 +4852,6 @@ class DynamicDataAddPropertyCommandClass(DynamicDataBaseCommandClass):
         self.checkAddAnother(dlg)
         dlg.deleteLater()
         return
-
-    def getLinkSubList(self, userstring, doc, allow_crossdocument=False):
-        """Converts LinkSubList or XLinkSubList input into a list of
-        (DocumentObject, subelement_tuple) pairs.
-
-        Accepts unquoted strings such as:
-        [(Sphere,(Vertex1,Face1)),(container_test#Cube,(Face1))]
-        """
-
-        if not userstring:
-            return []
-
-        if isinstance(userstring, str):
-            try:
-                cleaned = re.sub(
-                    r'(?<![\w"#])([\w#]+)(?![\w"])',
-                    r'"\1"',
-                    userstring
-                )
-
-                names = ast.literal_eval(cleaned)
-                FreeCAD.Console.PrintMessage(f"names = {names}\n")
-            except Exception as exc:
-                FreeCAD.Console.PrintCritical(
-                    f"LinkSubList parsing error: {type(exc).__name__}: {exc}\n"
-                )
-                raise EvalError(f"cannot evaluate {userstring}")
-
-
-        else:
-            names = userstring
-
-        links = []
-
-        for name, subelements in names:
-            if isinstance(name, str) and "#" in name:
-                docname, objname = name.split("#", 1)
-                target_doc = FreeCAD.getDocument(docname)
-
-                if target_doc is None:
-                    raise EvalError(f"Document not found: {docname}")
-
-                if target_doc != doc and not allow_crossdocument:
-                    raise EvalError(
-                        "Property does not support cross-document linking; "
-                        "see the XLinkSubList family of property types."
-                    )
-            else:
-                target_doc = doc
-                objname = name
-
-            link = self.getObjectByNameOrLabel(objname, target_doc)
-
-            if link is None:
-                raise EvalError(f"Object not found: {name}")
-
-            if isinstance(subelements, str):
-                subelements = (subelements,)
-
-            links.append((link, subelements))
-
-        return links
-
-    def getLinkList(self, userstring, doc, allow_crossdocument=False):
-
-        """Converts LinkList or XLinkList input into a list of DocumentObjects.
-
-        Accepts unquoted strings such as:
-        [Sphere,Cube]
-        [Sphere,container_test2#Cube]
-        """
-
-        if not userstring:
-            return []
-
-        if isinstance(userstring, str):
-            try:
-                cleaned = re.sub(
-                    r'(?<![\w"#])([\w#]+)(?![\w"])',
-                    r'"\1"',
-                    userstring
-                )
-                names = ast.literal_eval(cleaned)
-
-            except Exception:
-                raise EvalError(f"cannot evaluate {userstring}")
-
-        else:
-            names = userstring
-
-        links = []
-
-        for name in names:
-
-            if isinstance(name, str) and "#" in name:
-
-                docname, objname = name.split("#", 1)
-                target_doc = FreeCAD.getDocument(docname)
-
-                if target_doc is None:
-                    raise EvalError(f"Document not found: {docname}")
-
-                if target_doc != doc and not allow_crossdocument:
-                    raise EvalError(
-                        "Property does not support cross-document linking; "
-                        "see XLinkList."
-                    )
-
-            else:
-                target_doc = doc
-                objname = name
-
-            link = self.getObjectByNameOrLabel(objname, target_doc)
-
-            if link is None:
-                raise EvalError(f"Object not found: {name}")
-
-            links.append(link)
-
-        return links
-
-    def getLink(self, userstring, doc, allow_crossdocument = False):
-        """userstring will be of the form ObjectNameOrLabel"""
-        if allow_crossdocument and "#" in userstring:
-            docname, objname = userstring.split("#", 1)
-            target_doc = FreeCAD.getDocument(docname)
-            link = self.getObjectByNameOrLabel(objname, target_doc)
-            return link
-        elif not allow_crossdocument and "#" in userstring:
-            raise EvalError("Cross document linking not allowed for this property type.")
-        link = self.getObjectByNameOrLabel(userstring, doc)
-        return link
-
-    def getObjectByNameOrLabel(self, nameOrLabel, doc):
-        """returns None if object is not found"""
-        retval = doc.getObject(nameOrLabel)
-        if retval:
-            return retval
-        retval = doc.getObjectsByLabel(nameOrLabel)
-        if retval:
-            return retval[0]
-        return None
 
     def getColor(self, userstring):
         """user might enter 'red' or 'green' or (255,255,255)
@@ -3181,8 +5347,8 @@ class DynamicDataRemovePropertyCommandClass(DynamicDataBaseCommandClass):
 
     def GetResources(self):
         return {'Pixmap'  : os.path.join( iconPath , 'RemoveProperty.svg'),
-                'MenuText': "&Remove Property",
-                'Accel'   : "Ctrl+Shift+D,R",
+                'MenuText': "Remo&ve Property",
+                'Accel'   : "Ctrl+Shift+D,V",
                 'ToolTip' : "Remove a custom property from the DynamicData object"}
 
     def getProperties(self,obj):
@@ -4324,15 +6490,23 @@ which cannot be bound by expression.\n""")
 class DynamicDataCommands:
     def GetCommands(self):
 
-        return tuple(["DynamicDataCreateObject", "DynamicDataToggleContainerClass",
+        return tuple(["DynamicDataCreateObject",
+                     "DynamicDataToggleContainerClass",
                     "DynamicDataAddProperty",
-                    "DynamicDataEditEnumeration", "DynamicDataCreateConfiguration",
-                    "DynamicDataRemoveProperty", "DynamicDataImportNamedConstraints",
-                    "DynamicDataImportAliases","DynamicDataCopyProperty",
-                    "DynamicDataRenameProperty","DynamicDataSetTooltip",
+                    "DynamicDataReferences",
+                    "DynamicDataRemoveProperty",
+                    "DynamicDataImportNamedConstraints",
+                    "DynamicDataImportAliases",
+                    "DynamicDataCopyProperty",
+                    "DynamicDataRenameProperty",
                     "DynamicDataEditQuantityProperty",
                     "DynamicDataRetypeProperty",
-                    "DynamicDataMoveToNewGroup","DynamicDataSettings"]) # a tuple of command names that you want to group
+                    "DynamicDataSetTooltip",
+                    "DynamicDataMoveToNewGroup",
+                    "DynamicDataEditEnumeration",
+                    "DynamicDataCreateConfiguration",
+                    "DynamicDataSettings",
+                    ]) # a tuple of command names that you want to group
 
     def GetDefaultCommand(self): # return the index of the tuple of the default command. This method is optional and when not implemented '0' is used
         return 0
@@ -4351,8 +6525,7 @@ Gui.addCommand("DynamicDataCreateObject", DynamicDataCreateObjectCommandClass())
 Gui.addCommand("DynamicDataToggleContainerClass", DynamicDataToggleContainerClassCommandClass())
 Gui.addCommand("DynamicDataAddProperty", DynamicDataAddPropertyCommandClass())
 Gui.addCommand("DynamicDataRemoveProperty", DynamicDataRemovePropertyCommandClass())
-Gui.addCommand("DynamicDataEditEnumeration",DynamicDataEditEnumerationCommandClass())
-Gui.addCommand("DynamicDataCreateConfiguration", DynamicDataCreateConfigurationCommandClass())
+Gui.addCommand("DynamicDataReferences", DynamicDataReferencesCommandClass())
 Gui.addCommand("DynamicDataMoveToNewGroup", DynamicDataMoveToNewGroupCommandClass())
 Gui.addCommand("DynamicDataImportNamedConstraints", DynamicDataImportNamedConstraintsCommandClass())
 Gui.addCommand("DynamicDataImportAliases", DynamicDataImportAliasesCommandClass())
@@ -4362,4 +6535,6 @@ Gui.addCommand("DynamicDataEditQuantityProperty", DynamicDataEditQuantityPropert
 Gui.addCommand("DynamicDataSetTooltip", DynamicDataSetTooltipCommandClass())
 Gui.addCommand("DynamicDataSettings", DynamicDataSettingsCommandClass())
 Gui.addCommand("DynamicDataCopyProperty", DynamicDataCopyPropertyCommandClass())
+Gui.addCommand("DynamicDataEditEnumeration",DynamicDataEditEnumerationCommandClass())
+Gui.addCommand("DynamicDataCreateConfiguration", DynamicDataCreateConfigurationCommandClass())
 Gui.addCommand("DynamicDataCommands", DynamicDataCommands())
