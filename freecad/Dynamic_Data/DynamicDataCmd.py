@@ -25,7 +25,7 @@
 __title__   = "DynamicData"
 __author__  = "Mark Ganson <TheMarkster>"
 __url__     = "https://github.com/mwganson/DynamicData"
-__date__    = "2026.12.16"
+__date__    = "2026.12.29"
 __version__ = "2.83"
 
 version = float(__version__)
@@ -552,6 +552,7 @@ class DynamicDataSettingsCommandClass(DynamicDataBaseCommandClass):
             self.form.KeepToolbar.setChecked(self.pg.GetBool('KeepToolbar', True))
             self.form.HideQuantityData.setChecked(self.pg.GetBool('HideQuantityData', False))
             self.form.ContainerClass.setChecked(self.pg.GetBool('ContainerClass', True))
+            self.form.SupportUnnamedConstraints.setChecked(self.pg.GetBool("SupportUnnamedConstraints", True))
             self.form.CondensedToolbar.setChecked(self.pg.GetBool('CondensedToolbar', True))
             self.form.SupportViewObjectProperties.setChecked(self.pg.GetBool('SupportViewObjectProperties', False))
             self.form.AddToActiveContainer.setChecked(self.pg.GetBool('AddToActiveContainer', False))
@@ -563,6 +564,7 @@ class DynamicDataSettingsCommandClass(DynamicDataBaseCommandClass):
             self.pg.SetBool('KeepToolbar', self.form.KeepToolbar.isChecked())
             self.pg.SetBool('HideQuantityData', self.form.HideQuantityData.isChecked())
             self.pg.SetBool('ContainerClass', self.form.ContainerClass.isChecked())
+            self.pg.SetBool('SupportUnnamedConstraints', self.form.SupportUnnamedConstraints.isChecked())
             self.pg.SetBool('CondensedToolbar', self.form.CondensedToolbar.isChecked())
             self.pg.SetBool('SupportViewObjectProperties', self.form.SupportViewObjectProperties.isChecked())
             self.pg.SetBool('AddToActiveContainer', self.form.AddToActiveContainer.isChecked())
@@ -931,8 +933,10 @@ class ReferencesWidget(QtWidgets.QWidget):
         self.cmd = cmd
         self.references = [] #list of dictionaries
         self.special_references = [] #list of dictionaries of special references
-        self.special_reference_strings = [] #held in various TextDocuments "DynamicDataSpecialReferences"
-
+        self.special_reference_strings = [] #held in various TextDocuments
+                                            #"DynamicDataSpecialReferences"
+        pg = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/DynamicData")
+        self.supportUnnamedConstraints = pg.GetBool("SupportUnnamedConstraints", True)
         self.updateReferences()
 
         self.mainLayout = QtWidgets.QVBoxLayout(self)
@@ -1352,7 +1356,6 @@ The tooltips for the other fields sometimes include some useful unit conversions
 
         FreeCAD.Console.PrintMessage(msg)
 
-
     def unhideSelected(self):
         rows = sorted(self.table.selectionModel().selectedRows(),
                         key=lambda index: index.row())
@@ -1395,6 +1398,9 @@ The tooltips for the other fields sometimes include some useful unit conversions
             docName = model.data(index.siblingAtColumn(4))
             # refType = model.data(index.siblingAtColumn(5))
             ref_dict = self.table.model().data(index, QtCore.Qt.UserRole)
+            if ref_dict["name"].startswith("Constraints["):
+                FreeCAD.Console.PrintNotification(f"DD: Not hiding {ref_dict['name']}, cannot hide unnamed constraints.  Turn them off in settings and restart the references widget to disable them.\n")
+                continue
 
             srs_hidden = f"{docName}#-{ref_dict["object"].Name}.{ref_dict["name"]}"
             srs = srs_hidden.replace("-","")
@@ -1604,19 +1610,24 @@ The tooltips for the other fields sometimes include some useful unit conversions
         return prop_dicts
 
     def getConstraints(self, sketch):
-        """named, driving constraints only unless name ends in underscore_"""
+        supportNonDriving = True
         constraints=[]
-        for con in sketch.Constraints:
-            if not con.Name or con.Name[-1:]=='_': #ignore constraint names ending in underscore
+        for ii,con in enumerate(sketch.Constraints):
+            if bool(not con.Name and not self.supportUnnamedConstraints) or con.Name[-1:]=='_':
                 continue
-            if not con.Driving:
+            if not con.Driving and not supportNonDriving:
                 continue
-            expr = self.getSketchExpression(sketch, con.Name)
+            conName = f"Constraints.{con.Name}" if con.Name else f"Constraints[{ii}]"
+            expr = self.getSketchExpression(sketch, con.Name) if con.Name else \
+                                self.getSketchExpression(sketch, f"{conName}")
+            value = sketch.evalExpression(conName)
+            if not hasattr(value,"Unit") or value.Unit.Type != "Length":
+                continue
             # print(f"expr = {expr}, sketch.Label = {sketch.Label}, con.Name = {con.Name}")
-            constraints.append({'expression':expr, 'constraintName':con.Name, \
-                        'value':sketch.evalExpression(f"Constraints.{con.Name}"),\
-                        'constraintType':con.Type,'sketchLabel':sketch.Label, 'sketch':sketch, \
-                        'driving': con.Driving})
+            constraints.append({'expression': expr, 'constraintName': \
+                            conName.replace("Constraints.",""), 'value': value,\
+                            'constraintType':con.Type,'sketchLabel':sketch.Label, \
+                            'sketch':sketch, 'driving': con.Driving})
         return constraints
 
     def getSketchDict(self, sketch, con, requireDependencies=False):
@@ -2155,7 +2166,7 @@ The tooltips for the other fields sometimes include some useful unit conversions
                 cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({name!r}, {txt})\n"
             self.doCommandTransaction(obj, name, txt, cmd)
             return False
-        elif "Link" in ptype:
+        elif ptype and "Link" in ptype:
             val = self.cmd.processLinkTypes(ptype.replace("App::Property",""), obj.Document, txt)
 
             if isExpression:
@@ -2167,7 +2178,7 @@ The tooltips for the other fields sometimes include some useful unit conversions
             return False
         if txt:
             if obj.isDerivedFrom("Sketcher::SketchObject"):
-                name = f"Constraints.{name}"
+                name = f"Constraints.{name}" if not name.startswith("Constraints[") else name
             evaluated = obj.evalExpression(name)
             try:
                 value_type = App.Units.Unit(f"{evaluated!r}").Type #existing type
@@ -2333,11 +2344,15 @@ The tooltips for the other fields sometimes include some useful unit conversions
             if obj.isDerivedFrom("Sketcher::SketchObject"):
                 cons = obj.Constraints
                 for ii,con in enumerate(cons):
-                    if con.Name == name:
+                    if con.Name == name or name == f"Constraints[{ii}]":
                         try:
-                            obj.Document.openTransaction(f"set {obj.Label}.{name} to {txt}")
-                            obj.setDatum(ii, FreeCAD.Units.Quantity(obj.evalExpression(txt)))
-                            obj.Document.commitTransaction()
+                            cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}" + \
+                                  f".setDatum({ii}, App.getDocument({obj.Document.Name!r})." + \
+                                  f"{obj.Name}.evalExpression({txt!r}))"
+                            self.doCommandTransaction(obj, name, txt, cmd)
+                            # obj.Document.openTransaction(f"set {obj.Label}.{name} to {txt}")
+                            # obj.setDatum(ii, FreeCAD.Units.Quantity(obj.evalExpression(txt)))
+                            # obj.Document.commitTransaction()
                             break
                         except Exception as exc:
                             obj.Document.abortTransaction()
@@ -2378,13 +2393,14 @@ The tooltips for the other fields sometimes include some useful unit conversions
                     FreeCAD.Console.PrintCritical(f"DD: exception setting alias {obj.Label}.{name} to {txt} -> {exc}")
 
             elif obj.isDerivedFrom("Sketcher::SketchObject"):
-                try:
-                    obj.Document.openTransaction(f"set {obj.Label}.{name} to expression {txt}")
-                    obj.setExpression(f"Constraints.{name}", txt if txt else None)
-                    obj.Document.commitTransaction()
-                except Exception as exc:
-                    obj.Document.abortTransaction()
-                    FreeCAD.Console.PrintUserError(f"DD: exception setting {obj.Label}.{name} to {txt} -> {exc}")
+                conPath = f"Constraints.{name}" if not name.startswith("Constraints[") else name
+                if txt:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({conPath!r},{txt!r})"
+                else:
+                    cmd = f"App.getDocument({obj.Document.Name!r}).{obj.Name}.setExpression({conPath!r}, None)"
+                self.doCommandTransaction(obj, name, txt, cmd)
+
+
             else:
                 if txt:
                     cmd = f"App.getDocument('{obj.Document.Name}').{obj.Name}.setExpression('{name}', '{txt}')\n"
@@ -2510,6 +2526,7 @@ The tooltips for the other fields sometimes include some useful unit conversions
         name = ref_dict["name"]
         expression = ref_dict["expression"]
         value = ref_dict["value"]
+        isDriving = True #for sketch constraints
 
         row_values = [
             name,
@@ -2522,7 +2539,7 @@ The tooltips for the other fields sometimes include some useful unit conversions
 
         items = [QtGui.QStandardItem("" if value is None else str(value))
                   for value in row_values]
-        ptype = None
+        ptype = ""
         conversion_tip = ""
         tip = f"Document: {document.Name}\n"
         tip += f"Object: {object.Label}\n"
@@ -2533,9 +2550,11 @@ The tooltips for the other fields sometimes include some useful unit conversions
             ptype = f"[{object.getTypeIdOfProperty(name)}]"
             tip += ptype + "\n"
         elif object.isDerivedFrom("Sketcher::SketchObject"):
-            for con in object.Constraints:
-                if con.Name == name:
+            for ii,con in enumerate(object.Constraints):
+                if con.Name == name or name == f"Constraints[{ii}]":
                     ptype = f"[Constraint::{con.Type}]"
+                    isDriving = con.Driving
+                    ptype += " (non driving)" if not isDriving else " (driving)"
                     break
             tip += ptype + "\n"
         if hasattr(value, "Unit"):
@@ -2548,13 +2567,18 @@ The tooltips for the other fields sometimes include some useful unit conversions
 
             #only allow value to be edited if expression field is empty
             #spreadsheets never allow value to be edited, must use expression field
-            #expression field always editable
+            #expression field always editable unless it is a non-driving constraint
             editable = False
             if ii == self.VALUE_COLUMN:
                 if not expression and not object.isDerivedFrom("Spreadsheet::Sheet"):
                     editable = True
             elif ii == self.EXPRESSION_COLUMN:
                 editable = True
+            if object.isDerivedFrom("Sketcher::SketchObject"):
+                if ii == self.VALUE_COLUMN:
+                    editable = isDriving and not expression
+                elif ii == self.EXPRESSION_COLUMN:
+                    editable = isDriving
 
             item.setEditable(editable)
             if ii == self.VALUE_COLUMN or ii == self.EXPRESSION_COLUMN:
@@ -2563,8 +2587,12 @@ The tooltips for the other fields sometimes include some useful unit conversions
                 item.setToolTip(tip + dependencies_tip)
             else:
                 item.setToolTip(tip + conversion_tip + dependencies_tip)
+            if "non driving" in ptype:
+                item.setBackground(QtGui.QColor("lightblue"))
+
             if ref_dict["type"] == "Hidden":
                 item.setBackground(QtGui.QColor("lightyellow"))
+
 
         items[0].setData(ref_dict, QtCore.Qt.UserRole)
 
