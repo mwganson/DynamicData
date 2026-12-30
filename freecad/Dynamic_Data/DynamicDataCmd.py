@@ -2793,7 +2793,7 @@ class DynamicDataReferencesCommandClass(DynamicDataBaseCommandClass):
     """Get the references in the open documents"""
 
     def GetResources(self):
-        return {'Pixmap'  : os.path.join( iconPath , 'DynamicDataLogo.svg'),
+        return {'Pixmap'  : os.path.join( iconPath , 'References.svg'),
                 'MenuText': "Get &References",
                 'Accel'   : "Ctrl+Shift+D,R",
                 'ToolTip' : "Get the references in open documents"}
